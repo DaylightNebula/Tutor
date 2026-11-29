@@ -1,4 +1,5 @@
 pub mod data;
 pub mod designer;
+pub mod hgface;
 pub mod layers;
 pub mod model;
