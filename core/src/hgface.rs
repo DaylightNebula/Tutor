@@ -44,7 +44,7 @@ pub enum HGValidationRules {
 /// * CSV
 pub async fn load_data_set(data_set: HGDataSet) -> anyhow::Result<(DataSheet, DataSheet)> {
     let HGDataSet { owner, name, schema, files, validation_rules } = data_set;
-    let schema = schema.context("Schema is temporarily required until SQLite and other file format support is added.")?;
+    // let schema = schema.context("Schema is temporarily required until SQLite and other file format support is added.")?;
 
     // load all files
     let mut all_files = files.clone();
@@ -73,12 +73,12 @@ pub async fn load_data_set(data_set: HGDataSet) -> anyhow::Result<(DataSheet, Da
     ).into();
 
     // setup training and validation data sheets
-    let mut training = DataSheet::from_schema(schema.clone());
-    let mut validation = DataSheet::from_schema(schema.clone());
+    let mut training = Option::<DataSheet>::None;
+    let mut validation = Option::<DataSheet>::None;
 
     // load all training paths
     for in_cache_path in files.iter() {
-        load_data_sheet(&mut training, &schema, &cache_root_path, in_cache_path).await?;
+        load_data_sheet(&mut training, schema.as_ref(), &cache_root_path, in_cache_path).await?;
     }
 
     // handle validation rules
@@ -86,27 +86,31 @@ pub async fn load_data_set(data_set: HGDataSet) -> anyhow::Result<(DataSheet, Da
         // load all cache paths in the given list of validation files to the validation data sheet
         HGValidationRules::Files { files: valid_files } => {
             for in_cache_path in valid_files.iter() {
-                load_data_sheet(&mut validation, &schema, &cache_root_path, in_cache_path).await?;
+                load_data_sheet(&mut validation, schema.as_ref(), &cache_root_path, in_cache_path).await?;
             }
         },
 
         // split the data sheet by a certain interval (interval of 5 would mean 80% go to training + 20% to validation)
         HGValidationRules::Interval { interval } => {
+            let parent_sheet = training.context("Training set not initialzied")?;
             let mut idx = 0;
-            let split = training.partition(|_row| {
+            let split = parent_sheet.partition(|_row| {
                 idx += 1;
                 idx % interval != 0
             });
-            training = split.0;
-            validation = split.1;
+            training = Some(split.0);
+            validation = Some(split.1);
         }
     }
 
-    Ok((training, validation))
+    Ok((
+        training.context("Training set not initialized")?,
+        validation.context("Validation set not initialized")?
+    ))
 }
 
 /// Load a data sheet from a cache path
-pub async fn load_data_sheet(root_sheet: &mut DataSheet, schema: &Schema, cache_root_path: &PathBuf, in_cache_path: &PathBuf) -> anyhow::Result<()> {
+pub async fn load_data_sheet(root_sheet: &mut Option<DataSheet>, schema: Option<&Schema>, cache_root_path: &PathBuf, in_cache_path: &PathBuf) -> anyhow::Result<()> {
     let mut path = cache_root_path.clone();
     path.push(in_cache_path);
 
@@ -116,13 +120,17 @@ pub async fn load_data_sheet(root_sheet: &mut DataSheet, schema: &Schema, cache_
 
     let sheet = match ext {
         "csv" => DataSheet::from_csv(
-            schema.clone(),
+            schema.context("CSV requires schema be provided")?.clone(),
             &tokio::fs::read_to_string(path).await?
         )?,
         _ => anyhow::bail!("Unsupport file type: {ext:?}")
     };
 
-    root_sheet.merge(sheet)?;
+    if let Some(root_sheet) = root_sheet {
+        root_sheet.merge(sheet)?;
+    } else {
+        *root_sheet = Some(sheet);
+    }
 
     Ok(())
 }
