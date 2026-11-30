@@ -11,29 +11,34 @@ use serde::{Deserialize, Serialize};
 /// * Decimal: A floating point number, stored as an `f32`.
 /// * Integer: A whole number, stored as an `i32`.
 /// * Enum: One option out of a fixed set of text options.
+/// * ColorHex: An RGBA color, written as `#RRGGBB` or `#RRGGBBAA` hex text.
 #[derive(Default, Debug, Clone, Copy, Hash, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum DataType {
     #[default]
     Decimal,
     Integer,
-    Enum
+    Enum,
+    ColorHex
 }
 
 impl DataType {
     /// Converts some text into a stored value of this data type.
     ///
-    /// Decimal and integer text is parsed into a number, and enum text is stored as is.
+    /// Decimal and integer text is parsed into a number, enum text is stored as is, and color
+    /// text is parsed from hex.
     ///
     /// # Parameters
     /// * str: The text to convert, such as one csv field.
     ///
     /// # Errors
     /// * The text is not a valid number for a decimal or integer data type.
+    /// * The text is not a valid hex color for a color data type.
     pub fn store(&self, str: String) -> anyhow::Result<DataStorage> {
         Ok(match self {
             Self::Decimal => DataStorage::Decimal(str.parse()?),
             Self::Integer => DataStorage::Integer(str.parse()?),
-            Self::Enum => DataStorage::Enum(str)
+            Self::Enum => DataStorage::Enum(str),
+            Self::ColorHex => parse_hex_color(&str)?
         })
     }
 
@@ -56,7 +61,8 @@ impl DataType {
         match self {
             Self::Decimal => decimal_converter(sample_data),
             Self::Integer => integer_converter(sample_data),
-            Self::Enum => enum_converter(sample_data)
+            Self::Enum => enum_converter(sample_data),
+            Self::ColorHex => color_converter(sample_data)
         }
     }
 }
@@ -67,11 +73,13 @@ impl DataType {
 /// * Decimal: A floating point number.
 /// * Integer: A whole number.
 /// * Enum: The text of one enum option.
+/// * ColorHex: An RGBA color, every channel from 0 to 1.
 #[derive(Debug, Clone, PartialEq, PartialOrd)]
 pub enum DataStorage {
     Decimal(f32),
     Integer(i32),
-    Enum(String)
+    Enum(String),
+    ColorHex { r: f32, g: f32, b: f32, a: f32 }
 }
 
 /// Converts values of one data sheet column to and from the `f32` weights a model works with.
@@ -82,21 +90,24 @@ pub enum DataStorage {
 /// * Integer: Normalizes an integer the same way as a decimal, one weight.
 /// * Enum: One-hot encodes an option as one weight per entry of `options`, 1 for the matching
 ///   option and 0 for every other.
+/// * ColorHex: Passes a color through as its four channels, red, green, blue, then alpha.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum DataConverter {
     Decimal { mean: f32, standard_deviation: f32 },
     Integer { mean: f32, standard_deviation: f32 },
-    Enum { options: Vec<String> }
+    Enum { options: Vec<String> },
+    ColorHex
 }
 
 impl DataConverter {
-    /// The number of weights one value takes up once encoded: 1 for numeric converters and one
-    /// per option for enum converters.
+    /// The number of weights one value takes up once encoded: 1 for numeric converters, one per
+    /// option for enum converters, and 4 for color converters.
     pub fn num_weights(&self) -> usize {
         match self {
             Self::Decimal { .. } => 1,
             Self::Integer { .. } => 1,
-            Self::Enum { options } => options.len()
+            Self::Enum { options } => options.len(),
+            Self::ColorHex => 4
         }
     }
 
@@ -123,6 +134,9 @@ impl DataConverter {
             (Self::Enum { options }, DataStorage::Enum(v)) => {
                 let position = self.option_index(v)?;
                 out.extend((0 .. options.len()).map(|i| if i == position { 1.0 } else { 0.0 }));
+            },
+            (Self::ColorHex, DataStorage::ColorHex { r, g, b, a }) => {
+                out.extend([r, g, b, a]);
             },
             _ => anyhow::bail!("cannot encode {value:?} with a {self:?} converter")
         }
@@ -158,11 +172,18 @@ impl DataConverter {
                     .map(|(i, _)| i)
                     .context("enum converter has no options to decode")?;
                 Ok(DataStorage::Enum(options[best].clone()))
-            }
+            },
+            Self::ColorHex => Ok(DataStorage::ColorHex {
+                r: encoded[0].clamp(0.0, 1.0),
+                g: encoded[1].clamp(0.0, 1.0),
+                b: encoded[2].clamp(0.0, 1.0),
+                a: encoded[3].clamp(0.0, 1.0)
+            })
         }
     }
 
     /// Scales a normalized number from `encode` back to the column's units, without rounding.
+    /// Color channels are not normalized, so they are given back unchanged.
     ///
     /// # Parameters
     /// * normalized: A weight as written by `encode` or predicted by a model.
@@ -174,6 +195,7 @@ impl DataConverter {
             Self::Decimal { mean, standard_deviation } | Self::Integer { mean, standard_deviation } => {
                 Ok(normalized * standard_deviation + mean)
             },
+            Self::ColorHex => Ok(normalized),
             Self::Enum { .. } => anyhow::bail!("{self:?} is not a numeric converter")
         }
     }
@@ -446,8 +468,9 @@ impl DataSheet {
 
     /// Reads a parquet file into a sheet using the given schema.  Each schema column is read from
     /// the parquet column with the same name, and other columns are ignored.
+    #[allow(unused)] // temp: hiding warnings for temporarily disable
     pub fn from_parquet(schema: Schema, path: impl AsRef<std::path::Path>) -> anyhow::Result<Self> {
-        todo!("Define schemas from parquet files")
+        todo!("Temporarily disabled")
 //         let mut sheet = Self::from_schema(schema);
 //         let types = sheet.column_types();
 //         let path = path.as_ref();
@@ -650,6 +673,7 @@ fn storage_matches(data_type: DataType, value: &DataStorage) -> bool {
         (DataType::Decimal, DataStorage::Decimal(_))
             | (DataType::Integer, DataStorage::Integer(_))
             | (DataType::Enum, DataStorage::Enum(_))
+            | (DataType::ColorHex, DataStorage::ColorHex { .. })
     )
 }
 
@@ -658,8 +682,49 @@ fn storage_to_string(value: &DataStorage) -> String {
     match value {
         DataStorage::Decimal(v) => v.to_string(),
         DataStorage::Integer(v) => v.to_string(),
-        DataStorage::Enum(v) => v.clone()
+        DataStorage::Enum(v) => v.clone(),
+        DataStorage::ColorHex { r, g, b, a } => {
+            // alpha is only written when the color is not fully opaque
+            let [r, g, b, a] = [r, g, b, a].map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
+            if a == 255 {
+                format!("#{r:02x}{g:02x}{b:02x}")
+            } else {
+                format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+            }
+        }
     }
+}
+
+/// Parses `#RRGGBB` or `#RRGGBBAA` hex text, with or without the `#`, into a color.  Colors
+/// without an alpha channel are fully opaque.
+fn parse_hex_color(text: &str) -> anyhow::Result<DataStorage> {
+    let digits = text
+        .trim()
+        .trim_start_matches('#');
+    anyhow::ensure!(
+        matches!(digits.len(), 6 | 8) && digits.is_ascii(),
+        "{text:?} is not a #RRGGBB or #RRGGBBAA hex color"
+    );
+
+    // read each two digit channel as a fraction of 255
+    let channel = |start: usize| -> anyhow::Result<f32> {
+        let byte = u8::from_str_radix(&digits[start .. start + 2], 16)
+            .with_context(|| format!("{text:?} is not a valid hex color"))?;
+        Ok(byte as f32 / 255.0)
+    };
+    let a = if digits.len() == 8 { channel(6)? } else { 1.0 };
+    Ok(DataStorage::ColorHex { r: channel(0)?, g: channel(2)?, b: channel(4)?, a })
+}
+
+/// Checks that every sample value is a color.  Color converters have nothing to fit.
+fn color_converter(sample_data: &[DataStorage]) -> anyhow::Result<DataConverter> {
+    if let Some(i) = sample_data
+        .iter()
+        .position(|value| !matches!(value, DataStorage::ColorHex { .. }))
+    {
+        anyhow::bail!("sample value {i} is not a color");
+    }
+    Ok(DataConverter::ColorHex)
 }
 
 /// Fits a decimal converter to the mean and standard deviation of the sample.
@@ -955,6 +1020,40 @@ mod tests {
 
         assert_eq!(sheet.remove_all(|_| true), 2);
         assert_eq!(sheet.iter().count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn parses_hex_colors() -> anyhow::Result<()> {
+        let opaque = DataType::ColorHex.store("#ff0080".into())?;
+        assert_eq!(opaque, DataStorage::ColorHex { r: 1.0, g: 0.0, b: 128.0 / 255.0, a: 1.0 });
+        let translucent = DataType::ColorHex.store("00ff0000".into())?;
+        assert_eq!(translucent, DataStorage::ColorHex { r: 0.0, g: 1.0, b: 0.0, a: 0.0 });
+
+        assert!(DataType::ColorHex.store("#fff".into()).is_err());
+        assert!(DataType::ColorHex.store("#gg0000".into()).is_err());
+        assert!(DataType::ColorHex.store("#ffé0".into()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn writes_hex_colors() -> anyhow::Result<()> {
+        for text in ["#3b0918", "#3b091880"] {
+            assert_eq!(storage_to_string(&DataType::ColorHex.store(text.into())?), text);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn color_converter_round_trips() -> anyhow::Result<()> {
+        let color = DataType::ColorHex.store("#3b091880".into())?;
+        let converter = DataType::ColorHex.input_converter(std::slice::from_ref(&color))?;
+        assert_eq!(converter.num_weights(), 4);
+
+        let mut encoded = Vec::new();
+        converter.encode(&color, &mut encoded)?;
+        assert_eq!(converter.decode(&encoded)?, color);
+        assert!(DataType::ColorHex.input_converter(&[DataStorage::Decimal(1.0)]).is_err());
         Ok(())
     }
 }

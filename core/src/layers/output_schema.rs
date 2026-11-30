@@ -55,7 +55,9 @@ impl OutputSchema {
         for column in columns {
             let kind = match column.converter() {
                 DataConverter::Enum { .. } => ColumnKind::Enum,
-                DataConverter::Decimal { .. } | DataConverter::Integer { .. } => ColumnKind::Numeric
+                DataConverter::Decimal { .. }
+                    | DataConverter::Integer { .. }
+                    | DataConverter::ColorHex => ColumnKind::Numeric
             };
             let width = column.converter().num_weights();
             slices.push((column, kind, offset .. offset + width));
