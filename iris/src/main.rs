@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use anyhow::Context;
 use clap::{Parser, ValueEnum};
-use tutor_core::{data::DataSheet, designer::ModelDesigner, model::Model};
+use tutor_core::{designer::ModelDesigner, model::Model};
 
 use crate::data_set::DataSet;
 
@@ -25,20 +25,14 @@ pub enum Mode {
     Execute
 }
 
-fn main() -> anyhow::Result<()> {
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
 
-    let data_set = args.data_set.load_data()?;
+    let (mut train, test) = args.data_set.load_data().await?;
 
     match args.mode {
         Mode::Train => {
-            // split rows alternately into training and test sets
-            let mut train = DataSheet::from_schema(data_set.schema().clone());
-            let mut test = DataSheet::from_schema(data_set.schema().clone());
-            for (i, row) in data_set.iter().enumerate() {
-                if i % 2 == 0 { train.push(row)?; } else { test.push(row)?; }
-            }
-
             // setup a model fitted to the training rows and a learning rate
             let design = args
                 .data_set
@@ -76,9 +70,10 @@ fn main() -> anyhow::Result<()> {
                 .with_context(|| format!("failed to read model from {model_path}"))?;
             let model: Model = postcard::from_bytes(&binary_model)?;
 
-            let data_len = data_set.iter().count();
+            train.merge(test)?;
+            let data_len = train.iter().count();
             let start_time = Instant::now();
-            let evaluation = model.evaluate(&data_set)?;
+            let evaluation = model.evaluate(&train)?;
             let duration = start_time.elapsed();
 
             println!("Scores: {evaluation}");

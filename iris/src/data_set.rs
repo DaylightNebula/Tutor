@@ -3,7 +3,6 @@ use clap::ValueEnum;
 use tutor_core::{data::DataSheet, designer::ModelDesigner};
 
 pub mod iris;
-pub mod auto_mpg;
 pub mod breast_cancer;
 pub mod census;
 
@@ -19,7 +18,6 @@ pub mod census;
 #[derive(Clone, Copy, ValueEnum, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DataSet {
     Iris,
-    AutoMpg,
     BreastCancer,
     Census
 }
@@ -31,12 +29,11 @@ impl DataSet {
     ///
     /// # Errors
     /// * The data set's csv file cannot be opened or parsed.
-    pub fn load_data(&self) -> anyhow::Result<DataSheet> {
+    pub async fn load_data(&self) -> anyhow::Result<(DataSheet, DataSheet)> {
         match self {
-            DataSet::Iris => iris::load_data(),
-            DataSet::AutoMpg => auto_mpg::load_data(),
-            DataSet::BreastCancer => breast_cancer::load_data(),
-            DataSet::Census => census::load_data()
+            DataSet::Iris => iris::load_data().await,
+            DataSet::BreastCancer => breast_cancer::load_data().await,
+            DataSet::Census => census::load_data().await
         }
     }
 
@@ -66,7 +63,6 @@ impl DataSet {
 
         match self {
             DataSet::Iris => iris::design_model(num_outputs),
-            DataSet::AutoMpg => auto_mpg::design_model(num_outputs),
             DataSet::BreastCancer => breast_cancer::design_model(num_outputs),
             DataSet::Census => census::design_model(num_outputs)
         }

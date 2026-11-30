@@ -296,6 +296,55 @@ impl DataSheet {
         Ok(())
     }
 
+    /// Moves every row of `other` onto the end of this sheet, keeping their order.  Both sheets
+    /// must have matching schemas, which also means their columns share the same indices.
+    pub fn merge(&mut self, mut other: DataSheet) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.schema.matches(&other.schema),
+            "cannot merge data sheets with different schemas: {:?} and {:?}", self.schema, other.schema
+        );
+        self.data.append(&mut other.data);
+        Ok(())
+    }
+
+    /// Splits this sheet into the rows `predicate` returns true for and the rows it returns false
+    /// for, both keeping their order and this sheet's schema.  Rows are moved, not copied.
+    pub fn partition<F>(self, mut predicate: F) -> (DataSheet, DataSheet)
+    where
+        F: FnMut(&[DataStorage]) -> bool
+    {
+        let mut matching = self.empty_clone();
+        let mut rest = self.empty_clone();
+        for row in self.data {
+            if predicate(&row) { matching.data.push_back(row); } else { rest.data.push_back(row); }
+        }
+        (matching, rest)
+    }
+
+    /// Removes every row `predicate` returns true for, keeping the order of the rest.  Gives the
+    /// number of rows removed.
+    pub fn remove_all<F>(&mut self, mut predicate: F) -> usize
+    where
+        F: FnMut(&[DataStorage]) -> bool
+    {
+        let before = self.data.len();
+        self.data = std::mem::take(&mut self.data)
+            .into_iter()
+            .filter(|row| !predicate(row))
+            .collect();
+        before - self.data.len()
+    }
+
+    /// An empty sheet with the same columns and schema as this one.
+    fn empty_clone(&self) -> DataSheet {
+        DataSheet {
+            columns: self.columns.clone(),
+            columns_rev: self.columns_rev.clone(),
+            schema: self.schema.clone(),
+            data: LinkedList::new()
+        }
+    }
+
     /// Iterates over every row in the order they were added, each laid out in column index order.
     pub fn iter(&self) -> impl Iterator<Item = &[DataStorage]> {
         self.data
@@ -480,6 +529,12 @@ impl Schema {
     pub fn push(&mut self, name: impl Into<String>, role: Role, data_type: DataType) {
         self.0.insert(name.into(), (data_type, role));
     }
+
+    /// Whether both schemas have the same columns, each with the same data type and role.  The
+    /// order columns were pushed in does not matter.
+    pub fn matches(&self, other: &Schema) -> bool {
+        self.0 == other.0
+    }
 }
 
 /// One named column of a [`DesignSchema`].
@@ -603,5 +658,189 @@ fn mean_and_deviation(values: &[f32]) -> (f32, f32) {
         (mean, standard_deviation)
     } else {
         (mean, 1.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A schema with one decimal input and one enum output, pushed in the given order.
+    fn schema(output_first: bool) -> Schema {
+        let mut schema = Schema::new();
+        if output_first {
+            schema.push("label", Role::Output, DataType::Enum);
+            schema.push("x", Role::Input, DataType::Decimal);
+        } else {
+            schema.push("x", Role::Input, DataType::Decimal);
+            schema.push("label", Role::Output, DataType::Enum);
+        }
+        schema
+    }
+
+    #[test]
+    fn matches_same_columns_in_any_order() {
+        assert!(schema(false).matches(&schema(false)));
+        assert!(schema(false).matches(&schema(true)));
+        assert!(Schema::new().matches(&Schema::new()));
+    }
+
+    #[test]
+    fn does_not_match_different_type() {
+        let mut other = schema(false);
+        other.push("x", Role::Input, DataType::Integer);
+        assert!(!schema(false).matches(&other));
+    }
+
+    #[test]
+    fn does_not_match_different_role() {
+        let mut other = schema(false);
+        other.push("x", Role::Output, DataType::Decimal);
+        assert!(!schema(false).matches(&other));
+    }
+
+    #[test]
+    fn does_not_match_extra_or_missing_column() {
+        let mut extra = schema(false);
+        extra.push("y", Role::Input, DataType::Decimal);
+        assert!(!schema(false).matches(&extra));
+        assert!(!extra.matches(&schema(false)));
+    }
+
+    #[test]
+    fn does_not_match_renamed_column() {
+        let mut renamed = Schema::new();
+        renamed.push("z", Role::Input, DataType::Decimal);
+        renamed.push("label", Role::Output, DataType::Enum);
+        assert!(!schema(false).matches(&renamed));
+    }
+
+    /// The `x` value of every row of a sheet built from `schema`, in row order.
+    fn x_values(sheet: &DataSheet) -> anyhow::Result<Vec<DataStorage>> {
+        let x = sheet.column_idx("x")?;
+        Ok(sheet
+            .iter()
+            .map(|row| row[x].clone())
+            .collect())
+    }
+
+    #[test]
+    fn merge_appends_rows_in_order() -> anyhow::Result<()> {
+        let mut first = DataSheet::from_csv(schema(false), "x,label\n1,a\n2,b\n")?;
+        let second = DataSheet::from_csv(schema(true), "label,x\nc,3\n")?;
+        first.merge(second)?;
+
+        assert_eq!(
+            x_values(&first)?,
+            vec![DataStorage::Decimal(1.0), DataStorage::Decimal(2.0), DataStorage::Decimal(3.0)]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn merge_into_empty_sheet() -> anyhow::Result<()> {
+        let mut empty = DataSheet::from_schema(schema(false));
+        empty.merge(DataSheet::from_csv(schema(false), "x,label\n1,a\n")?)?;
+        assert_eq!(x_values(&empty)?, vec![DataStorage::Decimal(1.0)]);
+        Ok(())
+    }
+
+    #[test]
+    fn merge_rejects_different_schema_and_keeps_rows() -> anyhow::Result<()> {
+        let mut first = DataSheet::from_csv(schema(false), "x,label\n1,a\n")?;
+        let mut other_schema = schema(false);
+        other_schema.push("x", Role::Input, DataType::Integer);
+        let other = DataSheet::from_csv(other_schema, "x,label\n2,b\n")?;
+
+        assert!(first.merge(other).is_err());
+        assert_eq!(x_values(&first)?, vec![DataStorage::Decimal(1.0)]);
+        Ok(())
+    }
+
+    /// Decimal values for `x_values` comparisons.
+    fn decimals(values: &[f32]) -> Vec<DataStorage> {
+        values
+            .iter()
+            .map(|v| DataStorage::Decimal(*v))
+            .collect()
+    }
+
+    #[test]
+    fn partition_splits_rows_in_order() -> anyhow::Result<()> {
+        let sheet = DataSheet::from_csv(schema(false), "x,label\n1,a\n2,b\n3,a\n4,b\n")?;
+        let label = sheet.column_idx("label")?;
+        let (a, b) = sheet.partition(|row| row[label] == DataStorage::Enum("a".into()));
+
+        assert_eq!(x_values(&a)?, decimals(&[1.0, 3.0]));
+        assert_eq!(x_values(&b)?, decimals(&[2.0, 4.0]));
+        Ok(())
+    }
+
+    #[test]
+    fn partition_keeps_schema_on_both_sides() -> anyhow::Result<()> {
+        let sheet = DataSheet::from_csv(schema(false), "x,label\n1,a\n")?;
+        let (all, none) = sheet.partition(|_| true);
+
+        assert!(all.schema().matches(&schema(false)));
+        assert!(none.schema().matches(&schema(false)));
+        assert_eq!(none.iter().count(), 0);
+
+        // an empty side still takes rows laid out like the original
+        let mut none = none;
+        none.push(&[DataStorage::Enum("b".into()), DataStorage::Decimal(2.0)])?;
+        Ok(())
+    }
+
+    #[test]
+    fn partition_callback_can_count_rows() -> anyhow::Result<()> {
+        let sheet = DataSheet::from_csv(schema(false), "x,label\n1,a\n2,a\n3,a\n4,a\n5,a\n6,a\n")?;
+        let mut count = 0;
+        let (validation, training) = sheet.partition(|_| {
+            count += 1;
+            count % 3 == 0
+        });
+
+        assert_eq!(x_values(&validation)?, decimals(&[3.0, 6.0]));
+        assert_eq!(x_values(&training)?, decimals(&[1.0, 2.0, 4.0, 5.0]));
+        Ok(())
+    }
+
+    #[test]
+    fn partition_then_merge_round_trips() -> anyhow::Result<()> {
+        let sheet = DataSheet::from_csv(schema(false), "x,label\n1,a\n2,b\n3,a\n")?;
+        let (mut first, second) = sheet.partition(|row| row.contains(&DataStorage::Enum("a".into())));
+        first.merge(second)?;
+        assert_eq!(x_values(&first)?, decimals(&[1.0, 3.0, 2.0]));
+        Ok(())
+    }
+
+    #[test]
+    fn remove_all_drops_matching_rows_in_order() -> anyhow::Result<()> {
+        let mut sheet = DataSheet::from_csv(schema(false), "x,label
+1,a
+2,?
+3,b
+4,?
+")?;
+        let missing = DataStorage::Enum("?".into());
+        let removed = sheet.remove_all(|row| row.contains(&missing));
+
+        assert_eq!(removed, 2);
+        assert_eq!(x_values(&sheet)?, decimals(&[1.0, 3.0]));
+        Ok(())
+    }
+
+    #[test]
+    fn remove_all_with_no_matches_keeps_everything() -> anyhow::Result<()> {
+        let mut sheet = DataSheet::from_csv(schema(false), "x,label
+1,a
+2,b
+")?;
+        assert_eq!(sheet.remove_all(|_| false), 0);
+        assert_eq!(x_values(&sheet)?, decimals(&[1.0, 2.0]));
+
+        assert_eq!(sheet.remove_all(|_| true), 2);
+        assert_eq!(sheet.iter().count(), 0);
+        Ok(())
     }
 }

@@ -1,16 +1,145 @@
-use std::{collections::LinkedList, path::{Path, PathBuf}};
+use std::{collections::LinkedList, path::PathBuf};
 
 use anyhow::Context;
+use derive_more::Constructor;
 use futures::StreamExt;
+use getset::Getters;
 use hf_hub::{HFClient, repository::RepoTreeEntry::self};
-use sha2::{Digest, Sha256};
-use tokio::{fs::File, io::{AsyncReadExt, BufReader}};
 
-#[allow(dead_code)] // will be used, hiding warnings until used
-async fn pull_files(
+use crate::{data::{DataSheet, Schema}, utils::sha256_local_file};
+
+/// Represents a hugging face dataset, what files are in the data set, and how the
+/// validation set should be determined from the data set.  A schema may be provided
+/// and if it is provided all data loaded must match that schema.
+#[derive(Constructor, Getters, Clone, Debug)]
+pub struct HGDataSet {
+    #[getset(get = "pub")]
+    owner: String,
+    #[getset(get = "pub")]
+    name: String,
+    #[getset(get = "pub")]
+    schema: Option<Schema>,
+    #[getset(get = "pub")]
+    files: Vec<PathBuf>,
+    #[getset(get = "pub")]
+    validation_rules: HGValidationRules
+}
+
+/// Determines how a `HGDataSet` determines what entries in the data set should
+/// be in the validation set vs the training set.
+#[derive(Clone, Debug)]
+pub enum HGValidationRules {
+    Files { files: Vec<PathBuf> },
+    Interval { interval: usize }
+}
+
+/// Pulls the data set described via a `HGDataSet` instance from hugging face with
+/// caching, then loads it and splits it as into its training and validation sets
+/// based on its `validation_rules`.
+///
+/// CSV files are required to use the `schema` provided by `HGDataSet`, if one is
+/// not provided, an error will occur.
+///
+/// # Supported File Types
+/// * CSV
+pub async fn load_data_set(data_set: HGDataSet) -> anyhow::Result<(DataSheet, DataSheet)> {
+    let HGDataSet { owner, name, schema, files, validation_rules } = data_set;
+    let schema = schema.context("Schema is temporarily required until SQLite and other file format support is added.")?;
+
+    // load all files
+    let mut all_files = files.clone();
+    match &validation_rules {
+        HGValidationRules::Files { files: valid_files } => all_files.extend(valid_files.clone()),
+        _ => {}
+    }
+    if all_files.iter().any(|path| {
+        let ext = path.extension();
+        if let Some(ext) = ext { !valid_data_set_file_ext(ext.to_string_lossy()) }
+        else { true }
+    }) {
+        anyhow::bail!("Invalid files in HGDataSet");
+    }
+
+    // make sure every file of the data set is in the local cache
+    pull_files(owner.clone(), name.clone())
+        .await
+        .with_context(|| format!("failed to pull data set"))?;
+
+    // get root path to cache
+    let cache_root_path: PathBuf = format!(
+        "./hf_cache/datasets/{}/{}/",
+        owner.clone(),
+        name.clone()
+    ).into();
+
+    // setup training and validation data sheets
+    let mut training = DataSheet::from_schema(schema.clone());
+    let mut validation = DataSheet::from_schema(schema.clone());
+
+    // load all training paths
+    for in_cache_path in files.iter() {
+        load_data_sheet(&mut training, &schema, &cache_root_path, in_cache_path).await?;
+    }
+
+    // handle validation rules
+    match &validation_rules {
+        // load all cache paths in the given list of validation files to the validation data sheet
+        HGValidationRules::Files { files: valid_files } => {
+            for in_cache_path in valid_files.iter() {
+                load_data_sheet(&mut validation, &schema, &cache_root_path, in_cache_path).await?;
+            }
+        },
+
+        // split the data sheet by a certain interval (interval of 5 would mean 80% go to training + 20% to validation)
+        HGValidationRules::Interval { interval } => {
+            let mut idx = 0;
+            let split = training.partition(|_row| {
+                idx += 1;
+                idx % interval != 0
+            });
+            training = split.0;
+            validation = split.1;
+        }
+    }
+
+    Ok((training, validation))
+}
+
+/// Load a data sheet from a cache path
+pub async fn load_data_sheet(root_sheet: &mut DataSheet, schema: &Schema, cache_root_path: &PathBuf, in_cache_path: &PathBuf) -> anyhow::Result<()> {
+    let mut path = cache_root_path.clone();
+    path.push(in_cache_path);
+
+    let ext: &str = &path.extension()
+        .context("Missing extension")?
+        .to_string_lossy();
+
+    let sheet = match ext {
+        "csv" => DataSheet::from_csv(
+            schema.clone(),
+            &tokio::fs::read_to_string(path).await?
+        )?,
+        _ => anyhow::bail!("Unsupport file type: {ext:?}")
+    };
+
+    root_sheet.merge(sheet)?;
+
+    Ok(())
+}
+
+pub fn valid_data_set_file_ext(ext: impl Into<String>) -> bool {
+    let ext: &str = &ext.into().to_lowercase();
+    match ext {
+        "csv" => true,
+        _ => false
+    }
+}
+
+/// Download all files for a dataset given its hugging face owner account name and the dataset name
+pub async fn pull_files(
     owner: impl Into<String>,
     name: impl Into<String>
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<PathBuf>> {
     // pull dataset owner and name, then establish the root file for the dataset
     let owner = owner.into();
     let name = name.into();
@@ -52,7 +181,7 @@ async fn pull_files(
                         if let Some(hash) = lfs.sha256 {
                             println!("Verifying hash of {}...", path);
 
-                            let fs_hash = sha256_file(cache_path.clone()).await?;
+                            let fs_hash = sha256_local_file(cache_path.clone()).await?;
                             if hash != fs_hash {
                                 println!("HASH MISMATCH {} {}", hash, fs_hash);
                                 download = true;
@@ -69,6 +198,7 @@ async fn pull_files(
         }
     }
 
+    let mut final_paths = Vec::with_capacity(to_download.len());
     for (hg_path, cache_path) in to_download.into_iter() {
         println!("Downloading {}...", hg_path);
 
@@ -78,38 +208,9 @@ async fn pull_files(
             .send()
             .await?;
 
+        final_paths.push(cache_path.clone());
         println!("Downloaded file to {:?}", cache_path);
     }
 
-    Ok(())
-}
-
-async fn sha256_file<P: AsRef<Path>>(path: P) -> anyhow::Result<String> {
-    let file = File::open(path).await?;
-    let mut reader = BufReader::new(file);
-    let mut hasher = Sha256::new();
-
-    // stream the file in chunks into the hasher
-    let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        let n = reader.read(&mut buf).await?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-
-    // finalize and format as a lowercase hex string
-    let hash = hasher.finalize();
-    Ok(hash.iter().map(|b| format!("{b:02x}")).collect())
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::hgface::pull_files;
-
-    #[tokio::test]
-    async fn download_cache_iris() -> anyhow::Result<()> {
-        pull_files("scikit-learn", "iris").await
-    }
+    Ok(final_paths)
 }

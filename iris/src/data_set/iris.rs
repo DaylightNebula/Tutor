@@ -1,9 +1,6 @@
 use serde::Deserialize;
 use tutor_core::{
-    data::{DataSheet, DataType, Role, Schema},
-    designer::ModelDesigner,
-    layers::{input_schema::InputSchema, output_schema::OutputSchema, weights::Weights},
-    model::Model
+    data::{DataSheet, DataType, Role, Schema}, designer::ModelDesigner, hgface::{self, HGDataSet, HGValidationRules}, layers::{input_schema::InputSchema, output_schema::OutputSchema, weights::Weights}, model::Model
 };
 
 #[derive(Debug, Deserialize)]
@@ -44,11 +41,15 @@ pub(crate) fn schema() -> Schema {
     return schema;
 }
 
-pub(crate) fn load_data() -> anyhow::Result<DataSheet> {
-    let schema = schema();
-    let csv_content = std::fs::read_to_string("./Iris.csv")?;
-    let data_sheet = DataSheet::from_csv(schema, &csv_content)?;
-    return Ok(data_sheet);
+pub(crate) async fn load_data() -> anyhow::Result<(DataSheet, DataSheet)> {
+    let data_set = HGDataSet::new(
+        "scikit-learn".into(),
+        "iris".into(),
+        Some(schema()),
+        vec!["Iris.csv".into()],
+        HGValidationRules::Interval { interval: 5 }
+    );
+    hgface::load_data_set(data_set).await
 }
 
 pub(crate) fn design_model(num_outputs: usize) -> anyhow::Result<ModelDesigner> {

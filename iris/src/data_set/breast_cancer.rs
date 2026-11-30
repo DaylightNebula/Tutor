@@ -1,6 +1,7 @@
 use tutor_core::{
     data::{DataSheet, DataType, Role, Schema},
     designer::ModelDesigner,
+    hgface::{self, HGDataSet, HGValidationRules},
     layers::{input_schema::InputSchema, output_schema::OutputSchema, weights::Weights, zero_neg::ZeroNegative},
     model::Model
 };
@@ -43,11 +44,17 @@ pub(crate) fn schema() -> Schema {
     return schema;
 }
 
-/// Loads the breast cancer data set from `./breast_cancer.csv`.
-pub(crate) fn load_data() -> anyhow::Result<DataSheet> {
-    let csv_content = std::fs::read_to_string("./breast_cancer.csv")?;
-    let data_sheet = DataSheet::from_csv(schema(), &csv_content)?;
-    return Ok(data_sheet);
+/// Loads the breast cancer data set from hugging face, with every 5th row held back for
+/// validation.
+pub(crate) async fn load_data() -> anyhow::Result<(DataSheet, DataSheet)> {
+    let data_set = HGDataSet::new(
+        "scikit-learn".into(),
+        "breast-cancer-wisconsin".into(),
+        Some(schema()),
+        vec!["breast_cancer.csv".into()],
+        HGValidationRules::Interval { interval: 5 }
+    );
+    hgface::load_data_set(data_set).await
 }
 
 /// Builds an untrained model shaped for this data set.

@@ -1,7 +1,7 @@
-use anyhow::Context;
 use tutor_core::{
-    data::{DataSheet, DataType, Role, Schema},
+    data::{DataSheet, DataStorage, DataType, Role, Schema},
     designer::ModelDesigner,
+    hgface::{self, HGDataSet, HGValidationRules},
     layers::{input_schema::InputSchema, output_schema::OutputSchema, weights::Weights, zero_neg::ZeroNegative},
     model::Model
 };
@@ -28,25 +28,28 @@ pub(crate) fn schema() -> Schema {
     return schema;
 }
 
-/// Loads the census data set from `./census.csv`.
+/// Loads the census data set from hugging face, with every 5th row held back for validation.
 ///
 /// Rows containing a `?`, which the data set uses for a missing value, are skipped.
-///
-/// # Errors
-/// * The csv file cannot be read.
-/// * A row is missing a column or has a value that does not match its column's type.
-pub(crate) fn load_data() -> anyhow::Result<DataSheet> {
-    let csv_content = std::fs::read_to_string("./census.csv")
-        .context("failed to read ./census.csv")?;
-    let csv_content = csv_content
-        .lines()
-        .filter(|line| !line.contains('?'))
-        .collect::<Vec<_>>()
-        .join("\n");
+pub(crate) async fn load_data() -> anyhow::Result<(DataSheet, DataSheet)> {
+    let data_set = HGDataSet::new(
+        "scikit-learn".into(),
+        "adult-census-income".into(),
+        Some(schema()),
+        vec!["adult.csv".into()],
+        HGValidationRules::Interval { interval: 5 }
+    );
+    let (training, validation) = hgface::load_data_set(data_set).await?;
+    Ok((drop_missing(training), drop_missing(validation)))
+}
 
-    let schema = schema();
-    let data_sheet = DataSheet::from_csv(schema, &csv_content)?;
-    return Ok(data_sheet);
+/// Removes every row holding a `?` value.  The census only uses `?` in enum columns, so they parse
+/// as an option and can be filtered after loading.
+fn drop_missing(sheet: DataSheet) -> DataSheet {
+    let missing = DataStorage::Enum("?".into());
+    sheet
+        .partition(|row| !row.contains(&missing))
+        .0
 }
 
 /// Builds an untrained model shaped for this data set.
