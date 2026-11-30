@@ -411,6 +411,73 @@ impl DataSheet {
         Ok(sheet)
     }
 
+    /// Parses jsonl text, one json object per line, into a sheet using the given schema.  Each
+    /// schema column is read from the object key with the same name, and other keys are ignored.
+    /// Blank lines are skipped.
+    pub fn from_jsonl(schema: Schema, jsonl_content: &str) -> anyhow::Result<Self> {
+        let mut sheet = Self::from_schema(schema);
+        let types = sheet.column_types();
+
+        // parse each non-blank line into a row in column index order
+        for (line_idx, line) in jsonl_content.lines().enumerate() {
+            if line.trim().is_empty() { continue; }
+            let object: serde_json::Map<String, serde_json::Value> = serde_json::from_str(line)
+                .with_context(|| format!("jsonl line {} is not a json object", line_idx + 1))?;
+            let row = types
+                .iter()
+                .enumerate()
+                .map(|(idx, data_type)| {
+                    let name = sheet.column_name(idx)?;
+                    let field = match object.get(&name) {
+                        Some(serde_json::Value::String(text)) => text.clone(),
+                        Some(value) => value.to_string(),
+                        None => anyhow::bail!("jsonl line {} is missing column {name}", line_idx + 1)
+                    };
+                    data_type
+                        .store(field.clone())
+                        .with_context(|| format!("jsonl line {}: {field:?} is not a valid {data_type:?}", line_idx + 1))
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            sheet.push(&row)?;
+        }
+
+        Ok(sheet)
+    }
+
+    /// Reads a parquet file into a sheet using the given schema.  Each schema column is read from
+    /// the parquet column with the same name, and other columns are ignored.
+    pub fn from_parquet(schema: Schema, path: impl AsRef<std::path::Path>) -> anyhow::Result<Self> {
+        todo!("Define schemas from parquet files")
+//         let mut sheet = Self::from_schema(schema);
+//         let types = sheet.column_types();
+//         let path = path.as_ref();
+//         let reader = parquet::file::serialized_reader::SerializedFileReader::try_from(path)
+//             .with_context(|| format!("failed to open parquet file {}", path.display()))?;
+//
+//         // convert each record into a row in column index order
+//         for (row_idx, record) in reader.into_iter().enumerate() {
+//             let record = record.with_context(|| format!("failed to read parquet row {}", row_idx + 1))?;
+//             let row = types
+//                 .iter()
+//                 .enumerate()
+//                 .map(|(idx, data_type)| {
+//                     let name = sheet.column_name(idx)?;
+//                     let field = match record.get_column_iter().find(|(column, _)| **column == name) {
+//                         Some((_, parquet::record::Field::Str(text))) => text.clone(),
+//                         Some((_, value)) => value.to_string(),
+//                         None => anyhow::bail!("parquet has no column named {name}")
+//                     };
+//                     data_type
+//                         .store(field.clone())
+//                         .with_context(|| format!("parquet row {}: {field:?} is not a valid {data_type:?}", row_idx + 1))
+//                 })
+//                 .collect::<anyhow::Result<Vec<_>>>()?;
+//             sheet.push(&row)?;
+//         }
+//
+//         Ok(sheet)
+    }
+
     /// Writes the sheet as csv text with a header row, columns in column index order.
     ///
     /// # Errors
@@ -722,6 +789,53 @@ mod tests {
             .iter()
             .map(|row| row[x].clone())
             .collect())
+    }
+
+    #[test]
+    fn from_jsonl_reads_rows_by_key() -> anyhow::Result<()> {
+        let sheet = DataSheet::from_jsonl(schema(false), "{\"label\":\"a\",\"x\":1.5,\"extra\":true}\n\n{\"x\":2,\"label\":\"b\"}\n")?;
+        assert_eq!(x_values(&sheet)?, vec![DataStorage::Decimal(1.5), DataStorage::Decimal(2.0)]);
+        assert!(DataSheet::from_jsonl(schema(false), "{\"x\":1}\n").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn from_parquet_reads_rows_by_column() -> anyhow::Result<()> {
+        use parquet::{
+            data_type::{ByteArray, ByteArrayType, DoubleType},
+            file::{properties::WriterProperties, writer::SerializedFileWriter},
+            schema::parser::parse_message_type
+        };
+
+        // write a small parquet file with an extra column and swapped column order
+        let path = std::env::temp_dir().join(format!("tutor_from_parquet_{}.parquet", uuid::Uuid::new_v4()));
+        let parquet_schema = parse_message_type(
+            "message test { required binary label (UTF8); required double x; required double extra; }"
+        )?;
+        let mut writer = SerializedFileWriter::new(
+            std::fs::File::create(&path)?,
+            parquet_schema.into(),
+            WriterProperties::builder().build().into()
+        )?;
+        let mut group = writer.next_row_group()?;
+        let mut label = group.next_column()?.context("missing label column")?;
+        label.typed::<ByteArrayType>().write_batch(&[ByteArray::from("a"), ByteArray::from("b")], None, None)?;
+        label.close()?;
+        for values in [[1.5, 2.0], [9.0, 9.0]] {
+            let mut column = group.next_column()?.context("missing double column")?;
+            column.typed::<DoubleType>().write_batch(&values, None, None)?;
+            column.close()?;
+        }
+        group.close()?;
+        writer.close()?;
+
+        let sheet = DataSheet::from_parquet(schema(false), &path);
+        std::fs::remove_file(&path)?;
+        let sheet = sheet?;
+        assert_eq!(x_values(&sheet)?, vec![DataStorage::Decimal(1.5), DataStorage::Decimal(2.0)]);
+        let label = sheet.column_idx("label")?;
+        assert_eq!(sheet.iter().next().map(|row| row[label].clone()), Some(DataStorage::Enum("a".into())));
+        Ok(())
     }
 
     #[test]

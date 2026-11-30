@@ -123,6 +123,14 @@ pub async fn load_data_sheet(root_sheet: &mut Option<DataSheet>, schema: Option<
             schema.context("CSV requires schema be provided")?.clone(),
             &tokio::fs::read_to_string(path).await?
         )?,
+        "jsonl" => DataSheet::from_jsonl(
+            schema.context("JSONL requires schema be provided")?.clone(),
+            &tokio::fs::read_to_string(path).await?
+        )?,
+        "parquet" => DataSheet::from_parquet(
+            schema.context("Parquet temporarily requires schema be provided")?.clone(),
+            &tokio::fs::read_to_string(path).await?
+        )?,
         _ => anyhow::bail!("Unsupport file type: {ext:?}")
     };
 
@@ -139,6 +147,8 @@ pub fn valid_data_set_file_ext(ext: impl Into<String>) -> bool {
     let ext: &str = &ext.into().to_lowercase();
     match ext {
         "csv" => true,
+        "jsonl" => true,
+        "parquet" => true,
         _ => false
     }
 }
