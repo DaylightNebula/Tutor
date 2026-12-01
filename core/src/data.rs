@@ -468,37 +468,35 @@ impl DataSheet {
 
     /// Reads a parquet file into a sheet using the given schema.  Each schema column is read from
     /// the parquet column with the same name, and other columns are ignored.
-    #[allow(unused)] // temp: hiding warnings for temporarily disable
     pub fn from_parquet(schema: Schema, path: impl AsRef<std::path::Path>) -> anyhow::Result<Self> {
-        todo!("Temporarily disabled")
-//         let mut sheet = Self::from_schema(schema);
-//         let types = sheet.column_types();
-//         let path = path.as_ref();
-//         let reader = parquet::file::serialized_reader::SerializedFileReader::try_from(path)
-//             .with_context(|| format!("failed to open parquet file {}", path.display()))?;
-//
-//         // convert each record into a row in column index order
-//         for (row_idx, record) in reader.into_iter().enumerate() {
-//             let record = record.with_context(|| format!("failed to read parquet row {}", row_idx + 1))?;
-//             let row = types
-//                 .iter()
-//                 .enumerate()
-//                 .map(|(idx, data_type)| {
-//                     let name = sheet.column_name(idx)?;
-//                     let field = match record.get_column_iter().find(|(column, _)| **column == name) {
-//                         Some((_, parquet::record::Field::Str(text))) => text.clone(),
-//                         Some((_, value)) => value.to_string(),
-//                         None => anyhow::bail!("parquet has no column named {name}")
-//                     };
-//                     data_type
-//                         .store(field.clone())
-//                         .with_context(|| format!("parquet row {}: {field:?} is not a valid {data_type:?}", row_idx + 1))
-//                 })
-//                 .collect::<anyhow::Result<Vec<_>>>()?;
-//             sheet.push(&row)?;
-//         }
-//
-//         Ok(sheet)
+        let mut sheet = Self::from_schema(schema);
+        let types = sheet.column_types();
+        let path = path.as_ref();
+        let reader = parquet::file::serialized_reader::SerializedFileReader::try_from(path)
+            .with_context(|| format!("failed to open parquet file {}", path.display()))?;
+
+        // convert each record into a row in column index order
+        for (row_idx, record) in reader.into_iter().enumerate() {
+            let record = record.with_context(|| format!("failed to read parquet row {}", row_idx + 1))?;
+            let row = types
+                .iter()
+                .enumerate()
+                .map(|(idx, data_type)| {
+                    let name = sheet.column_name(idx)?;
+                    let field = match record.get_column_iter().find(|(column, _)| **column == name) {
+                        Some((_, parquet::record::Field::Str(text))) => text.clone(),
+                        Some((_, value)) => value.to_string(),
+                        None => anyhow::bail!("parquet has no column named {name}")
+                    };
+                    data_type
+                        .store(field.clone())
+                        .with_context(|| format!("parquet row {}: {field:?} is not a valid {data_type:?}", row_idx + 1))
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            sheet.push(&row)?;
+        }
+
+         Ok(sheet)
     }
 
     /// Writes the sheet as csv text with a header row, columns in column index order.

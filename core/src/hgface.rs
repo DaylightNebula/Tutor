@@ -129,7 +129,7 @@ pub async fn load_data_sheet(root_sheet: &mut Option<DataSheet>, schema: Option<
         )?,
         "parquet" => DataSheet::from_parquet(
             schema.context("Parquet temporarily requires schema be provided")?.clone(),
-            &tokio::fs::read_to_string(path).await?
+            &path
         )?,
         _ => anyhow::bail!("Unsupport file type: {ext:?}")
     };
