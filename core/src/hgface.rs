@@ -212,7 +212,7 @@ pub async fn pull_files(
                     to_download.push_back((path, cache_path));
                 }
             },
-            RepoTreeEntry::Directory { .. } => println!("Directory")
+            RepoTreeEntry::Directory { .. } => {}
         }
     }
 
@@ -220,9 +220,10 @@ pub async fn pull_files(
     for (hg_path, cache_path) in to_download.into_iter() {
         println!("Downloading {}...", hg_path);
 
+        // download into the cache root, the hub keeps the file's path inside the repo
         let _download = dataset.download_file()
             .filename(&hg_path)
-            .local_dir(cache_path.parent().context("Cache path lost parent")?)
+            .local_dir(&cache_root_path)
             .send()
             .await?;
 
