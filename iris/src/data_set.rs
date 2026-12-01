@@ -2,9 +2,10 @@ use anyhow::Context;
 use clap::ValueEnum;
 use tutor_core::{data::DataSheet, designer::ModelDesigner};
 
-pub mod iris;
 pub mod breast_cancer;
 pub mod census;
+pub mod iris;
+pub mod wikipedia_colors;
 
 /// The data sets that can be loaded to train and test a model.
 ///
@@ -15,11 +16,14 @@ pub mod census;
 ///   `./breast_cancer.csv`.
 /// * Census: Census details of a person classified by whether their income is over $50K, from
 ///   `./census.csv`.
+/// * WikipediaColors: Wikipedia color hex codes, used to predict each color's hue, saturation,
+///   and lightness.
 #[derive(Clone, Copy, ValueEnum, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DataSet {
     Iris,
     BreastCancer,
-    Census
+    Census,
+    WikipediaColors
 }
 
 
@@ -33,7 +37,8 @@ impl DataSet {
         match self {
             DataSet::Iris => iris::load_data().await,
             DataSet::BreastCancer => breast_cancer::load_data().await,
-            DataSet::Census => census::load_data().await
+            DataSet::Census => census::load_data().await,
+            DataSet::WikipediaColors => wikipedia_colors::load_data().await
         }
     }
 
@@ -64,7 +69,8 @@ impl DataSet {
         match self {
             DataSet::Iris => iris::design_model(num_outputs),
             DataSet::BreastCancer => breast_cancer::design_model(num_outputs),
-            DataSet::Census => census::design_model(num_outputs)
+            DataSet::Census => census::design_model(num_outputs),
+            DataSet::WikipediaColors => wikipedia_colors::design_model(num_outputs)
         }
     }
 }
