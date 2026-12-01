@@ -7,6 +7,7 @@ use tutor_core::{designer::ModelDesigner, model::Model};
 use crate::data_set::DataSet;
 
 pub mod data_set;
+mod execute_app;
 
 #[derive(Parser, Debug)]
 #[command(version, about, long_about = None)]
@@ -82,6 +83,9 @@ async fn main() -> anyhow::Result<()> {
                 duration.as_nanos(), data_len,
                 duration.as_nanos() / data_len as u128
             );
+
+            // let the user try the model on their own inputs
+            execute_app::run(model, &train)?;
         }
     }
 
