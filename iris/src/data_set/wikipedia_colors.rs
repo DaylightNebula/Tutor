@@ -36,28 +36,3 @@ pub(crate) fn design_model(num_outputs: usize) -> anyhow::Result<ModelDesigner> 
         .add_layer(Weights::random(num_outputs, 1e-4))?
         .add_layer(OutputSchema::new())
 }
-
-/*
-Model::designer()
-    .add_layer(InputSchema::new())?
-    .add_layer(Weights::random(128, 5e-5))?
-    .add_layer(ZeroNegative)?
-    .add_layer(Weights::random(128, 5e-5))?
-    .add_layer(ZeroNegative)?
-    .add_layer(Weights::random(128, 5e-5))?
-    .add_layer(ZeroNegative)?
-    .add_layer(Weights::random(num_outputs, 5e-5))?
-    .add_layer(OutputSchema::new())
-// hue mean absolute error 18.579, lightness_hsl mean absolute error 0.849, saturation_hsl mean absolute error 3.150
-
-Model::designer()
-    .add_layer(InputSchema::new())?
-    .add_layer(Weights::random(64, 1e-4))?
-    .add_layer(ZeroNegative)?
-    .add_layer(Weights::random(64, 1e-4))?
-    .add_layer(ZeroNegative)?
-    .add_layer(Weights::random(num_outputs, 1e-4))?
-    .add_layer(OutputSchema::new())
-// interval = 5, hue mean absolute error 20.646, lightness_hsl mean absolute error 0.784, saturation_hsl mean absolute error 2.339
-// interval = 2, hue mean absolute error 16.931, lightness_hsl mean absolute error 1.136, saturation_hsl mean absolute error 4.899
- */
