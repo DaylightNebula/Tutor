@@ -1,15 +1,26 @@
 use std::fmt::Debug;
 
 use ahash::HashMap;
+use anyhow::Context;
 use derive_more::Constructor;
 use getset::Getters;
 use ndarray::{Array2, ArrayView2};
 
 use crate::{data::{DataSheet, DataStorage}, nodes::{inputs::InputNode, outputs::OutputNode}};
 
+pub mod input_schema;
 pub mod inputs;
+pub mod output_schema;
 pub mod outputs;
 pub mod registry;
+pub mod weights;
+pub mod zero_neg;
+
+/// Name of the one input port of single input nodes.
+pub const INPUT_PORT: &str = "input";
+
+/// Name of the one output port of single output nodes.
+pub const OUTPUT_PORT: &str = "output";
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 pub enum InputSize {
@@ -98,4 +109,18 @@ pub trait ModelNode: Debug + Send {
 
     /// This node as an [`OutputNode`] if it predicts data sheet columns, `None` by default.
     fn as_output_node(&self) -> Option<&dyn OutputNode> { None }
+}
+
+/// The value of `name` in a map keyed by port.
+pub(crate) fn port<'a, T>(ports: &'a HashMap<&'static str, T>, name: &str) -> anyhow::Result<&'a T> {
+    ports
+        .get(name)
+        .with_context(|| format!("no value given for port {name}"))
+}
+
+/// A map keyed by port holding only `value` under `name`.
+pub(crate) fn single_port<T>(name: &'static str, value: T) -> HashMap<&'static str, T> {
+    [(name, value)]
+        .into_iter()
+        .collect()
 }
