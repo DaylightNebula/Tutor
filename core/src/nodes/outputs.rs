@@ -4,7 +4,7 @@ use ndarray::{Array2, ArrayView2};
 use crate::{data::DataStorage, model::ColumnScore};
 
 /// A node that ends the graph by predicting data sheet columns, such as an output column.  Exposed
-/// through [`ModelNode::as_output_node`].
+/// through [`ModelNode::as_output_node`](crate::nodes::ModelNode::as_output_node).
 pub trait OutputNode {
     /// Converts the expected values of data sheet rows into targets for `output_loss` and
     /// `evaluate`, one row per data sheet row.

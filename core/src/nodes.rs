@@ -1,3 +1,7 @@
+//! The nodes a [`GraphModel`](crate::graph::model::GraphModel) is built from.  Each node type
+//! implements [`ModelNode`] to run and [`ModelNodeConstructor`] to be listed and created, and is
+//! registered with a [`NodeType`](registry::NodeType).
+
 use std::fmt::Debug;
 
 use ahash::HashMap;
@@ -22,12 +26,22 @@ pub const INPUT_PORT: &str = "input";
 /// Name of the one output port of single output nodes.
 pub const OUTPUT_PORT: &str = "output";
 
+/// How wide an input port is.
+///
+/// Variants:
+/// * Inherited: As wide as the output port feeding it.
+/// * Static: A fixed width, checked against the output port feeding it when a graph is built.
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 pub enum InputSize {
     Inherited,
     Static(usize)
 }
 
+/// A setting a node type takes, listed by `ModelNodeConstructor::available_params`.
+///
+/// Fields:
+/// * display_name: The name shown to users, such as in the model editor.
+/// * default_data: The value used when the setting is not changed.
 #[derive(Debug, Clone, Getters, Constructor)]
 pub struct AvailableParam {
     #[getset(get = "pub")]
@@ -36,6 +50,11 @@ pub struct AvailableParam {
     default_data: DataStorage
 }
 
+/// An input port a node type has, listed by `ModelNodeConstructor::inputs`.
+///
+/// Fields:
+/// * display_name: The name shown to users, such as in the model editor.
+/// * size: How wide the port is.
 #[derive(Debug, Clone, Getters, Constructor)]
 pub struct AvailableInput {
     #[getset(get = "pub")]
@@ -44,6 +63,11 @@ pub struct AvailableInput {
     size: InputSize
 }
 
+/// An output port a node type has, listed by `ModelNodeConstructor::outputs`.
+///
+/// Fields:
+/// * display_name: The name shown to users, such as in the model editor.
+/// * size: How wide the port is, 0 if it is only known once the node is created.
 #[derive(Debug, Clone, Getters, Constructor)]
 pub struct AvailableOutput {
     #[getset(get = "pub")]
@@ -58,19 +82,28 @@ pub type Params = HashMap<&'static str, DataStorage>;
 /// The width of each input port, keyed by port name.
 pub type PortSizes = HashMap<&'static str, usize>;
 
+/// Lists a node type's settings and ports and creates nodes of it, used by
+/// [`NodeType`](registry::NodeType) so a [`GraphDesigner`](crate::graph::designer::GraphDesigner)
+/// can offer, check, and build the node type without knowing it.
 pub trait ModelNodeConstructor: ModelNode {
 
+    /// Every setting the node type takes, keyed by param name.
     fn available_params() -> HashMap<&'static str, AvailableParam>;
 
+    /// Every input port a node with `params` has, keyed by port name.
     fn inputs(
         params: &HashMap<&'static str, DataStorage>
     ) -> anyhow::Result<HashMap<&'static str, AvailableInput>>;
 
+    /// Every output port a node with `params` has, keyed by port name, sized from the widths
+    /// of the output ports feeding its input ports.
     fn outputs(
         params:& HashMap<&'static str, DataStorage>,
         prev_layer_sizes: &HashMap<&'static str, usize>
     ) -> anyhow::Result<HashMap<&'static str, AvailableOutput>>;
 
+    /// Creates a node from its params, fitted to the sample data and sized from the widths of
+    /// the output ports feeding its input ports.
     fn new(
         sample_data: &DataSheet,
         params: &HashMap<&'static str, DataStorage>,
@@ -78,13 +111,20 @@ pub trait ModelNodeConstructor: ModelNode {
     ) -> anyhow::Result<Self> where Self: Sized;
 }
 
+/// One step of a [`GraphModel`](crate::graph::model::GraphModel), turning the arrays on its
+/// input ports into arrays on its output ports, one row per data sheet row.  Saved by typetag
+/// under its node type's name.
 #[typetag::serde(tag = "type")]
 pub trait ModelNode: Debug + Send {
+    /// Runs a batch through the node, giving every output port's array keyed by port.
     fn forward(
         &self,
         inputs: &HashMap<&'static str, ArrayView2<f32>>
     ) -> anyhow::Result<HashMap<&'static str, Array2<f32>>>;
 
+    /// Adds the batch's gradients to any running totals and gives dLoss/dInput for every input
+    /// port, keyed by port.  `inputs` and `outputs` are those of the forward pass, and
+    /// `output_gradient` holds dLoss/dOutput for every output port.
     fn backward(
         &mut self,
         inputs: &HashMap<&'static str, ArrayView2<f32>>,
@@ -92,6 +132,8 @@ pub trait ModelNode: Debug + Send {
         output_gradient: &HashMap<&'static str, ArrayView2<f32>>
     ) -> anyhow::Result<HashMap<&'static str, Array2<f32>>>;
 
+    /// Steps any learned values against the gradient totals at the end of a batch of `n` rows.
+    /// Does nothing by default.
     fn training_step(
         &mut self,
         _learning_rate: f32,
