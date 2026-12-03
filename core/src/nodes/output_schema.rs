@@ -22,7 +22,7 @@ pub struct OutputSchemaNode {
     layer: OutputSchema
 }
 
-inventory::submit! { NodeType::of::<OutputSchemaNode>("OutputSchema") }
+inventory::submit! { NodeType::of::<OutputSchemaNode>("OutputSchema", "Output Schema") }
 
 impl ModelNodeConstructor for OutputSchemaNode {
 

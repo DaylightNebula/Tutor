@@ -74,7 +74,7 @@ impl DataType {
 /// * Integer: A whole number.
 /// * Enum: The text of one enum option.
 /// * ColorHex: An RGBA color, every channel from 0 to 1.
-#[derive(Debug, Clone, PartialEq, PartialOrd)]
+#[derive(Debug, Clone, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub enum DataStorage {
     Decimal(f32),
     Integer(i32),

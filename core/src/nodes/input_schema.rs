@@ -20,7 +20,7 @@ pub struct InputSchemaNode {
     layer: InputSchema
 }
 
-inventory::submit! { NodeType::of::<InputSchemaNode>("InputSchema") }
+inventory::submit! { NodeType::of::<InputSchemaNode>("InputSchema", "Input Schema") }
 
 impl ModelNodeConstructor for InputSchemaNode {
 

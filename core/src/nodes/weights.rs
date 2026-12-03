@@ -28,7 +28,7 @@ pub struct WeightsNode {
     layer: Weights
 }
 
-inventory::submit! { NodeType::of::<WeightsNode>("Weights") }
+inventory::submit! { NodeType::of::<WeightsNode>("Weights", "Weights") }
 
 impl ModelNodeConstructor for WeightsNode {
 

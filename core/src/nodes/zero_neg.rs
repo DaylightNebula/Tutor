@@ -20,7 +20,7 @@ pub struct ZeroNegativeNode {
     width: usize
 }
 
-inventory::submit! { NodeType::of::<ZeroNegativeNode>("ZeroNegative") }
+inventory::submit! { NodeType::of::<ZeroNegativeNode>("ZeroNegative", "Zero Negative (ReLU)") }
 
 impl ModelNodeConstructor for ZeroNegativeNode {
 
