@@ -1,0 +1,18 @@
+[package]
+name = "tutor-iris-graphs"
+description = "The iris data set tutor models, built as node graphs."
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+tutor-core = { path = "../core" }
+
+clap = { version = "4.6.8", features = ["derive"] }
+anyhow = "1.0.104"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1.54.1", features = ["full"] }
+eframe = "0.34"
+uuid = "1.29.3"
+
+[dev-dependencies]
+serde_json = "1.0.154"
