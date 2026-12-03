@@ -1,5 +1,5 @@
 mod editor;
-mod schema;
+mod overlay;
 mod tiles;
 mod training;
 
@@ -7,7 +7,7 @@ use deltos::{DeltosEditor, DeltosPlugin, editors::text::SimpleTextDeltosEditorPl
 use deltos_node_graphs::{DeltosNodeGraphPlugin, editor::NodeGraphFileEditor};
 use gearbox::{App, Plugin, anarchy::ResMut, anyhow};
 
-use crate::{editor::ModelEditor, schema::SchemaOverlayPlugin, training::TrainingPlugin};
+use crate::{editor::ModelEditor, training::TrainingPlugin};
 
 /// Registers the model design editor with the Deltos editor, so `.design` files open as node
 /// graphs.
@@ -16,7 +16,6 @@ struct ModelEditorPlugin;
 impl Plugin for ModelEditorPlugin {
     fn build(self, app: App) -> App {
         app .add_plugin(DeltosNodeGraphPlugin)
-            .add_plugin(SchemaOverlayPlugin)
             .add_plugin(TrainingPlugin)
             .on_startup(|mut editor: ResMut<DeltosEditor>| {
                 let graph_editor = NodeGraphFileEditor::new(ModelEditor::default());

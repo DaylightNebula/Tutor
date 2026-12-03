@@ -1,0 +1,586 @@
+{
+  "format": "tutor-graph-designer",
+  "next_rank": 34,
+  "nodes": {
+    "02c4bbef-9588-4b94-8c32-25411b94fe9d": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "concavity_se"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 10
+    },
+    "0b09bcf7-8626-4cb8-8258-b80bf720d70a": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "radius_worst"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 20
+    },
+    "0ef1565c-ff31-446d-88fc-5b73168d3d61": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "area_mean"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 0
+    },
+    "24453337-872f-48bf-8d12-aa954f412baa": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "radius_mean"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 18
+    },
+    "25e841b2-ba2c-432b-9dcc-88a6cc4a8d51": {
+      "inputs": {
+        "input": [
+          {
+            "node": "3ee8053f-627d-45f6-9713-bdbb5f3c9a62",
+            "port": "output"
+          }
+        ]
+      },
+      "node_type": "Weights",
+      "params": {
+        "depth": {
+          "Integer": 2
+        },
+        "weight_decay": {
+          "Decimal": 0.009999999776482582
+        }
+      },
+      "rank": 32
+    },
+    "2689ff26-7a36-467c-9469-188753293cf6": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "concave points_worst"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 8
+    },
+    "2ca68ed2-a5a6-45db-98ff-4fd5f7947ffa": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "fractal_dimension_worst"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 14
+    },
+    "2e3ea2ea-928a-42bb-91fe-48557e262771": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "perimeter_se"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 16
+    },
+    "34313f20-ec91-4f48-b067-0daf75119cfa": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "perimeter_worst"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 17
+    },
+    "3ee8053f-627d-45f6-9713-bdbb5f3c9a62": {
+      "inputs": {
+        "input": [
+          {
+            "node": "f63019b1-2f5d-458b-a34c-ecf4d92bbba4",
+            "port": "output"
+          }
+        ]
+      },
+      "node_type": "ZeroNegative",
+      "params": {},
+      "rank": 31
+    },
+    "40c0fe6b-fdcf-41ca-9d34-c775714e3544": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "area_se"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 1
+    },
+    "4d0c2afc-bcc3-4c5e-b8f3-67a5e7b6f287": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "radius_se"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 19
+    },
+    "603ead1f-02ba-4d40-ae8d-a074bda936c8": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "concave points_mean"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 6
+    },
+    "67dcce26-ae0a-4516-81ca-cee5f5e4567f": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "smoothness_mean"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 21
+    },
+    "6ff8370b-f688-4ad0-80af-b2a2ce41e7c0": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "compactness_se"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 4
+    },
+    "797d8fe8-fa9a-48cd-a33c-2d5d430081c3": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "symmetry_mean"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 24
+    },
+    "8ea0c082-1510-450b-bc6a-b3d5882cbda4": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "texture_se"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 28
+    },
+    "8ec8f6c8-0b84-4bb8-b368-e70468c154ce": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "texture_mean"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 27
+    },
+    "9846a1be-d056-4e70-a28e-459898af80bd": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "compactness_worst"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 5
+    },
+    "9e7eaec4-875a-49cd-b6de-df7d399a9d88": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "compactness_mean"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 3
+    },
+    "a9fa22b5-0520-4139-9bcf-37edb539560d": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "fractal_dimension_mean"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 12
+    },
+    "abaec3ae-0a09-4091-a3c1-5c5c51dca8d6": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "fractal_dimension_se"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 13
+    },
+    "bbcd670a-72f2-419b-9d1e-cd6264b01566": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "perimeter_mean"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 15
+    },
+    "bed97e82-0beb-4e1c-9287-54b6b22c7687": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "concavity_worst"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 11
+    },
+    "c6a868dc-ecfa-4359-ad0c-22c52960ee75": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "area_worst"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 2
+    },
+    "d3edc955-6269-403b-af5d-f2f73f291b42": {
+      "inputs": {
+        "input": [
+          {
+            "node": "25e841b2-ba2c-432b-9dcc-88a6cc4a8d51",
+            "port": "output"
+          }
+        ]
+      },
+      "node_type": "OutputColumn",
+      "params": {
+        "column": {
+          "Enum": "diagnosis"
+        },
+        "data_type": {
+          "Enum": "Enum"
+        }
+      },
+      "rank": 33
+    },
+    "df66cb78-f13e-4ef9-9693-ed1c36dba155": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "smoothness_worst"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 23
+    },
+    "df8d65c0-1e92-41a2-b167-5a7807578461": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "symmetry_worst"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 26
+    },
+    "e8b6046f-c87c-492e-a625-e514ebfdb37c": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "texture_worst"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 29
+    },
+    "e945c4e0-1182-443d-bc04-64f779173a19": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "concave points_se"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 7
+    },
+    "ea678bb4-be32-476b-a2a0-c50ac3a32aef": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "smoothness_se"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 22
+    },
+    "ef187cdd-c4a8-431d-8bdf-d7cd7462f49f": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "concavity_mean"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 9
+    },
+    "ef3a122c-69b3-427a-83a4-beed1a26b44c": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "symmetry_se"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 25
+    },
+    "f63019b1-2f5d-458b-a34c-ecf4d92bbba4": {
+      "inputs": {
+        "input": [
+          {
+            "node": "0ef1565c-ff31-446d-88fc-5b73168d3d61",
+            "port": "output"
+          },
+          {
+            "node": "40c0fe6b-fdcf-41ca-9d34-c775714e3544",
+            "port": "output"
+          },
+          {
+            "node": "c6a868dc-ecfa-4359-ad0c-22c52960ee75",
+            "port": "output"
+          },
+          {
+            "node": "9e7eaec4-875a-49cd-b6de-df7d399a9d88",
+            "port": "output"
+          },
+          {
+            "node": "6ff8370b-f688-4ad0-80af-b2a2ce41e7c0",
+            "port": "output"
+          },
+          {
+            "node": "9846a1be-d056-4e70-a28e-459898af80bd",
+            "port": "output"
+          },
+          {
+            "node": "603ead1f-02ba-4d40-ae8d-a074bda936c8",
+            "port": "output"
+          },
+          {
+            "node": "e945c4e0-1182-443d-bc04-64f779173a19",
+            "port": "output"
+          },
+          {
+            "node": "2689ff26-7a36-467c-9469-188753293cf6",
+            "port": "output"
+          },
+          {
+            "node": "ef187cdd-c4a8-431d-8bdf-d7cd7462f49f",
+            "port": "output"
+          },
+          {
+            "node": "02c4bbef-9588-4b94-8c32-25411b94fe9d",
+            "port": "output"
+          },
+          {
+            "node": "bed97e82-0beb-4e1c-9287-54b6b22c7687",
+            "port": "output"
+          },
+          {
+            "node": "a9fa22b5-0520-4139-9bcf-37edb539560d",
+            "port": "output"
+          },
+          {
+            "node": "abaec3ae-0a09-4091-a3c1-5c5c51dca8d6",
+            "port": "output"
+          },
+          {
+            "node": "2ca68ed2-a5a6-45db-98ff-4fd5f7947ffa",
+            "port": "output"
+          },
+          {
+            "node": "bbcd670a-72f2-419b-9d1e-cd6264b01566",
+            "port": "output"
+          },
+          {
+            "node": "2e3ea2ea-928a-42bb-91fe-48557e262771",
+            "port": "output"
+          },
+          {
+            "node": "34313f20-ec91-4f48-b067-0daf75119cfa",
+            "port": "output"
+          },
+          {
+            "node": "24453337-872f-48bf-8d12-aa954f412baa",
+            "port": "output"
+          },
+          {
+            "node": "4d0c2afc-bcc3-4c5e-b8f3-67a5e7b6f287",
+            "port": "output"
+          },
+          {
+            "node": "0b09bcf7-8626-4cb8-8258-b80bf720d70a",
+            "port": "output"
+          },
+          {
+            "node": "67dcce26-ae0a-4516-81ca-cee5f5e4567f",
+            "port": "output"
+          },
+          {
+            "node": "ea678bb4-be32-476b-a2a0-c50ac3a32aef",
+            "port": "output"
+          },
+          {
+            "node": "df66cb78-f13e-4ef9-9693-ed1c36dba155",
+            "port": "output"
+          },
+          {
+            "node": "797d8fe8-fa9a-48cd-a33c-2d5d430081c3",
+            "port": "output"
+          },
+          {
+            "node": "ef3a122c-69b3-427a-83a4-beed1a26b44c",
+            "port": "output"
+          },
+          {
+            "node": "df8d65c0-1e92-41a2-b167-5a7807578461",
+            "port": "output"
+          },
+          {
+            "node": "8ec8f6c8-0b84-4bb8-b368-e70468c154ce",
+            "port": "output"
+          },
+          {
+            "node": "8ea0c082-1510-450b-bc6a-b3d5882cbda4",
+            "port": "output"
+          },
+          {
+            "node": "e8b6046f-c87c-492e-a625-e514ebfdb37c",
+            "port": "output"
+          }
+        ]
+      },
+      "node_type": "Weights",
+      "params": {
+        "depth": {
+          "Integer": 32
+        },
+        "weight_decay": {
+          "Decimal": 0.009999999776482582
+        }
+      },
+      "rank": 30
+    }
+  },
+  "version": 2
+}

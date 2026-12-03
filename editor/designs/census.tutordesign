@@ -1,0 +1,320 @@
+{
+  "format": "tutor-graph-designer",
+  "next_rank": 18,
+  "nodes": {
+    "1695024d-2ae4-47da-998f-dd520204d86f": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "race"
+        },
+        "data_type": {
+          "Enum": "Enum"
+        }
+      },
+      "rank": 8
+    },
+    "267a36a2-d5c3-4a02-928b-052f5161544e": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "capital.gain"
+        },
+        "data_type": {
+          "Enum": "Integer"
+        }
+      },
+      "rank": 0
+    },
+    "281df91f-cebb-4616-8bb3-fd102ed47473": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "capital.loss"
+        },
+        "data_type": {
+          "Enum": "Integer"
+        }
+      },
+      "rank": 1
+    },
+    "4d418eb3-17ed-4f00-a14e-58b47cdd7560": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "education.num"
+        },
+        "data_type": {
+          "Enum": "Integer"
+        }
+      },
+      "rank": 3
+    },
+    "4ec79b0c-9108-4d27-9086-b5b32c7ff369": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "hours.per.week"
+        },
+        "data_type": {
+          "Enum": "Integer"
+        }
+      },
+      "rank": 4
+    },
+    "598f4d22-5f08-4e96-9834-de0598a9e25d": {
+      "inputs": {
+        "input": [
+          {
+            "node": "e874bd4f-ad3e-4ee6-9ae9-a1c856022518",
+            "port": "output"
+          }
+        ]
+      },
+      "node_type": "Weights",
+      "params": {
+        "depth": {
+          "Integer": 1
+        },
+        "weight_decay": {
+          "Decimal": 0.003000000026077032
+        }
+      },
+      "rank": 14
+    },
+    "66ef9b32-7ac8-40eb-ae8f-5e38777cc3da": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "workclass"
+        },
+        "data_type": {
+          "Enum": "Enum"
+        }
+      },
+      "rank": 11
+    },
+    "6a44d11d-ca79-4177-8a4c-a30eef9867b1": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "native.country"
+        },
+        "data_type": {
+          "Enum": "Enum"
+        }
+      },
+      "rank": 6
+    },
+    "801fe005-3f65-4289-bd83-923d88d7fea9": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "sex"
+        },
+        "data_type": {
+          "Enum": "Enum"
+        }
+      },
+      "rank": 10
+    },
+    "80a9016f-98be-4ec1-adca-bfeb212d27c5": {
+      "inputs": {
+        "input": [
+          {
+            "node": "bdf2c49d-e32e-40ea-9f66-82d5ede8c8f1",
+            "port": "output"
+          }
+        ]
+      },
+      "node_type": "OutputColumn",
+      "params": {
+        "column": {
+          "Enum": "income"
+        },
+        "data_type": {
+          "Enum": "Enum"
+        }
+      },
+      "rank": 17
+    },
+    "891184d4-be56-4e0d-95c1-f8df7a5758ec": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "education"
+        },
+        "data_type": {
+          "Enum": "Enum"
+        }
+      },
+      "rank": 2
+    },
+    "98919c7b-ffb7-4b0e-9f87-540b5b16d23c": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "occupation"
+        },
+        "data_type": {
+          "Enum": "Enum"
+        }
+      },
+      "rank": 7
+    },
+    "a0d73ee0-c34b-4df1-b019-74671421f328": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "relationship"
+        },
+        "data_type": {
+          "Enum": "Enum"
+        }
+      },
+      "rank": 9
+    },
+    "aa5dadd8-96b5-4377-b126-f80c56717a44": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "marital.status"
+        },
+        "data_type": {
+          "Enum": "Enum"
+        }
+      },
+      "rank": 5
+    },
+    "bdf2c49d-e32e-40ea-9f66-82d5ede8c8f1": {
+      "inputs": {
+        "input": [
+          {
+            "node": "e874bd4f-ad3e-4ee6-9ae9-a1c856022518",
+            "port": "output"
+          }
+        ]
+      },
+      "node_type": "Weights",
+      "params": {
+        "depth": {
+          "Integer": 2
+        },
+        "weight_decay": {
+          "Decimal": 0.003000000026077032
+        }
+      },
+      "rank": 16
+    },
+    "df3ace2f-3590-4c9b-938c-60360cbb6167": {
+      "inputs": {
+        "input": [
+          {
+            "node": "267a36a2-d5c3-4a02-928b-052f5161544e",
+            "port": "output"
+          },
+          {
+            "node": "281df91f-cebb-4616-8bb3-fd102ed47473",
+            "port": "output"
+          },
+          {
+            "node": "891184d4-be56-4e0d-95c1-f8df7a5758ec",
+            "port": "output"
+          },
+          {
+            "node": "4d418eb3-17ed-4f00-a14e-58b47cdd7560",
+            "port": "output"
+          },
+          {
+            "node": "4ec79b0c-9108-4d27-9086-b5b32c7ff369",
+            "port": "output"
+          },
+          {
+            "node": "aa5dadd8-96b5-4377-b126-f80c56717a44",
+            "port": "output"
+          },
+          {
+            "node": "6a44d11d-ca79-4177-8a4c-a30eef9867b1",
+            "port": "output"
+          },
+          {
+            "node": "98919c7b-ffb7-4b0e-9f87-540b5b16d23c",
+            "port": "output"
+          },
+          {
+            "node": "1695024d-2ae4-47da-998f-dd520204d86f",
+            "port": "output"
+          },
+          {
+            "node": "a0d73ee0-c34b-4df1-b019-74671421f328",
+            "port": "output"
+          },
+          {
+            "node": "801fe005-3f65-4289-bd83-923d88d7fea9",
+            "port": "output"
+          },
+          {
+            "node": "66ef9b32-7ac8-40eb-ae8f-5e38777cc3da",
+            "port": "output"
+          }
+        ]
+      },
+      "node_type": "Weights",
+      "params": {
+        "depth": {
+          "Integer": 64
+        },
+        "weight_decay": {
+          "Decimal": 0.003000000026077032
+        }
+      },
+      "rank": 12
+    },
+    "e874bd4f-ad3e-4ee6-9ae9-a1c856022518": {
+      "inputs": {
+        "input": [
+          {
+            "node": "df3ace2f-3590-4c9b-938c-60360cbb6167",
+            "port": "output"
+          }
+        ]
+      },
+      "node_type": "ZeroNegative",
+      "params": {},
+      "rank": 13
+    },
+    "f48a76d4-dc24-49e3-9bd3-599a55359b44": {
+      "inputs": {
+        "input": [
+          {
+            "node": "598f4d22-5f08-4e96-9834-de0598a9e25d",
+            "port": "output"
+          }
+        ]
+      },
+      "node_type": "OutputColumn",
+      "params": {
+        "column": {
+          "Enum": "age"
+        },
+        "data_type": {
+          "Enum": "Integer"
+        }
+      },
+      "rank": 15
+    }
+  },
+  "version": 2
+}

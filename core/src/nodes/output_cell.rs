@@ -3,32 +3,37 @@ use ndarray::{Array2, ArrayView2};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    data::{DataSheet, DataStorage},
+    data::{DataSheet, DataStorage, Role},
     layers::{Layer, output_schema::OutputSchema},
     model::ColumnScore,
     nodes::{
         AvailableInput, AvailableOutput, AvailableParam, INPUT_PORT, InputSize, ModelNode, ModelNodeConstructor,
-        OUTPUT_PORT, Params, PortSizes, outputs::OutputNode, port, registry::NodeType, single_port
+        OUTPUT_PORT, Params, PortSizes,
+        input_cell::{column_params, fit_column},
+        outputs::OutputNode, port, registry::NodeType, single_port
     }
 };
 
-/// Ends a graph by turning raw scores into predictions for every output column with an
-/// [`OutputSchema`].
+/// Ends a graph by turning raw scores into predictions for one output column: a softmax over
+/// the options of an enum column, or the normalized value of a numeric one.
 ///
 /// Fields:
-/// * layer: The schema, fitted to the sample data when the node is created.
+/// * layer: An [`OutputSchema`] fitted to just this node's column when the node is created.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct OutputSchemaNode {
+pub struct OutputColumnNode {
     layer: OutputSchema
 }
 
-inventory::submit! { NodeType::of::<OutputSchemaNode>("OutputSchema", "Output Schema") }
+/// Stable ID of the output column node type.
+pub const OUTPUT_COLUMN: &str = "OutputColumn";
 
-impl ModelNodeConstructor for OutputSchemaNode {
+inventory::submit! { NodeType::of::<OutputColumnNode>(OUTPUT_COLUMN, "Output Column") }
 
-    /// No settings, the columns come from the sample data.
+impl ModelNodeConstructor for OutputColumnNode {
+
+    /// The name and data type of the column to predict.
     fn available_params() -> HashMap<&'static str, AvailableParam> {
-        HashMap::default()
+        column_params()
     }
 
     /// One input port of raw scores, as wide as whatever feeds it.
@@ -42,19 +47,21 @@ impl ModelNodeConstructor for OutputSchemaNode {
         Ok(single_port(OUTPUT_PORT, AvailableOutput::new("Predictions".to_string(), width)))
     }
 
-    /// Fits the schema to every output column of `sample_data`, failing if the input port does
-    /// not give one score per enum option and numeric column.
-    fn new(sample_data: &DataSheet, _params: &Params, prev_layer_sizes: &PortSizes) -> anyhow::Result<Self> {
-        let mut layer = OutputSchema::new();
-        layer.prepare_train(sample_data, *port(prev_layer_sizes, INPUT_PORT)?)?;
-        Ok(Self { layer })
+    /// Fits a converter to the named output column of `sample_data`, failing if the input port
+    /// does not give one score per enum option, or one for a numeric column.
+    fn new(sample_data: &DataSheet, params: &Params, prev_layer_sizes: &PortSizes) -> anyhow::Result<Self> {
+        let column = fit_column(sample_data, params, Role::Output)?;
+        let (name, width) = (column.name().clone(), column.converter().num_weights());
+        let fed = *port(prev_layer_sizes, INPUT_PORT)?;
+        anyhow::ensure!(width == fed, "column \"{name}\" needs {width} scores but is fed {fed}");
+        Ok(Self { layer: OutputSchema::with_columns(vec![column]) })
     }
 }
 
-#[typetag::serde(name = "OutputSchema")]
-impl ModelNode for OutputSchemaNode {
+#[typetag::serde(name = "OutputColumn")]
+impl ModelNode for OutputColumnNode {
 
-    /// Applies a softmax to the scores of each enum output column.
+    /// Applies a softmax to the scores of an enum column, numeric scores pass through.
     fn forward(&self, inputs: &HashMap<&'static str, ArrayView2<f32>>) -> anyhow::Result<HashMap<&'static str, Array2<f32>>> {
         Ok(single_port(OUTPUT_PORT, self.layer.transform(*port(inputs, INPUT_PORT)?)?))
     }
@@ -74,7 +81,7 @@ impl ModelNode for OutputSchemaNode {
         Ok(single_port(INPUT_PORT, input_gradient))
     }
 
-    /// One score per enum option and numeric output column.
+    /// One score per enum option, or one for a numeric column.
     fn output_sizes(&self) -> PortSizes {
         single_port(OUTPUT_PORT, self.layer.output_size(0))
     }
@@ -82,9 +89,9 @@ impl ModelNode for OutputSchemaNode {
     fn as_output_node(&self) -> Option<&dyn OutputNode> { Some(self) }
 }
 
-impl OutputNode for OutputSchemaNode {
+impl OutputNode for OutputColumnNode {
 
-    /// Encodes the expected value of every output column of each row.
+    /// Encodes the expected value of the column of each row.
     fn encode_targets(&self, rows: &[&[DataStorage]]) -> anyhow::Result<Array2<f32>> {
         self.layer.encode_targets(rows)
     }
@@ -99,7 +106,7 @@ impl OutputNode for OutputSchemaNode {
         Ok((loss, single_port(OUTPUT_PORT, gradient)))
     }
 
-    /// Accuracy or mean absolute error of each output column.
+    /// Accuracy of an enum column or mean absolute error of a numeric one.
     fn evaluate(
         &self,
         outputs: &HashMap<&'static str, ArrayView2<f32>>,

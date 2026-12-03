@@ -1,0 +1,111 @@
+{
+  "format": "tutor-graph-designer",
+  "next_rank": 6,
+  "nodes": {
+    "2e57fc16-4a8d-4623-b709-c8af744cb52e": {
+      "inputs": {
+        "input": [
+          {
+            "node": "4f163813-6c73-4926-b7ee-44276eb9e728",
+            "port": "output"
+          }
+        ]
+      },
+      "node_type": "OutputColumn",
+      "params": {
+        "column": {
+          "Enum": "Species"
+        },
+        "data_type": {
+          "Enum": "Enum"
+        }
+      },
+      "rank": 5
+    },
+    "4f163813-6c73-4926-b7ee-44276eb9e728": {
+      "inputs": {
+        "input": [
+          {
+            "node": "6a62ac47-7a0c-4117-86a3-cdc56349d98c",
+            "port": "output"
+          },
+          {
+            "node": "daf1579d-8c6d-4c54-8018-74341933fa5a",
+            "port": "output"
+          },
+          {
+            "node": "d155f748-a224-4bea-890e-fe3312bc4037",
+            "port": "output"
+          },
+          {
+            "node": "8a3a09b6-e3e1-4e83-ad49-8dca86641556",
+            "port": "output"
+          }
+        ]
+      },
+      "node_type": "Weights",
+      "params": {
+        "depth": {
+          "Integer": 3
+        },
+        "weight_decay": {
+          "Decimal": 0.009999999776482582
+        }
+      },
+      "rank": 4
+    },
+    "6a62ac47-7a0c-4117-86a3-cdc56349d98c": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "PetalLengthCm"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 0
+    },
+    "8a3a09b6-e3e1-4e83-ad49-8dca86641556": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "SepalWidthCm"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 3
+    },
+    "d155f748-a224-4bea-890e-fe3312bc4037": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "SepalLengthCm"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 2
+    },
+    "daf1579d-8c6d-4c54-8018-74341933fa5a": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "PetalWidthCm"
+        },
+        "data_type": {
+          "Enum": "Decimal"
+        }
+      },
+      "rank": 1
+    }
+  },
+  "version": 2
+}

@@ -1,9 +1,9 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::atomic::{AtomicBool, Ordering}, time::Instant};
 
 use ahash::{HashMap, HashMapExt};
 use anyhow::Context;
 use getset::Getters;
-use ndarray::{Array2, ArrayView2, Axis};
+use ndarray::{Array2, ArrayView2, Axis, CowArray, Ix2, s};
 use rand::seq::SliceRandom;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -11,16 +11,17 @@ use uuid::Uuid;
 
 use crate::{
     data::{DataSheet, DataStorage},
-    graph::{check_format, describe_node, mark_format, static_params},
-    model::ColumnScore,
+    graph::{check_format, describe_node, mark_format, port_sources, static_params},
+    model::{Evaluation, TrainingProgress, TrainingSummary},
     nodes::{ModelNode, Params, inputs::InputNode, outputs::OutputNode, registry::node_type}
 };
 
 /// The `format` field of saved graph models.
 const MODEL_FORMAT: &str = "tutor-graph-model";
 
-/// The newest version of saved graph models this code reads and the version it writes.
-const MODEL_VERSION: u32 = 1;
+/// The newest version of saved graph models this code reads and the version it writes.  Version 2
+/// lists several sources per input port.
+const MODEL_VERSION: u32 = 2;
 
 /// A trainable graph of [`ModelNode`]s, built by a
 /// [`GraphDesigner`](crate::graph::designer::GraphDesigner).
@@ -52,9 +53,9 @@ pub struct GraphModel {
 /// Fields:
 /// * node: The node.
 /// * node_type: The stable ID of the node's registered type.
-/// * label: The node's optional name from the designer, used in errors.
 /// * params: Every setting the node was created with, kept so its ports can be listed again.
-/// * inputs: The output port feeding each of the node's input ports, keyed by input port.
+/// * inputs: The output ports feeding each of the node's input ports, keyed by input port, in the
+///   order they are joined side by side.
 #[derive(Getters, Debug)]
 pub struct GraphNode {
     #[getset(get = "pub")]
@@ -62,11 +63,9 @@ pub struct GraphNode {
     #[getset(get = "pub")]
     node_type: &'static str,
     #[getset(get = "pub")]
-    label: Option<String>,
-    #[getset(get = "pub")]
     params: Params,
     #[getset(get = "pub")]
-    inputs: HashMap<&'static str, ModelPort>
+    inputs: HashMap<&'static str, Vec<ModelPort>>
 }
 
 /// An output port of a node in a [`GraphModel`].
@@ -112,16 +111,15 @@ struct SavedModel {
 ///
 /// Fields:
 /// * node_type: The stable ID of the node's registered type.
-/// * label: The node's optional name.
 /// * params: Every setting the node was created with.
-/// * inputs: The output port feeding each input port, keyed by input port.
+/// * inputs: The output ports feeding each input port, keyed by input port, in join order.
 /// * node: The node itself, saved by typetag under its type's name.
 #[derive(Serialize, Deserialize)]
 struct SavedNode {
     node_type: String,
-    label: Option<String>,
     params: BTreeMap<String, DataStorage>,
-    inputs: BTreeMap<String, SavedPort>,
+    #[serde(deserialize_with = "port_sources")]
+    inputs: BTreeMap<String, Vec<SavedPort>>,
     node: Value
 }
 
@@ -143,29 +141,33 @@ type PortArrays = HashMap<&'static str, Array2<f32>>;
 type NodeOutputs = HashMap<Uuid, PortArrays>;
 
 impl GraphNode {
-    /// Pairs a created node with its type, label, and the output ports feeding it.
+    /// Pairs a created node with its type, params, and the output ports feeding it.
     pub(crate) fn new(
         node: Box<dyn ModelNode>,
         node_type: &'static str,
-        label: Option<String>,
         params: Params,
-        inputs: HashMap<&'static str, ModelPort>
+        inputs: HashMap<&'static str, Vec<ModelPort>>
     ) -> Self {
-        Self { node, node_type, label, params, inputs }
+        Self { node, node_type, params, inputs }
     }
 
     /// This node in its saved form.
     fn save(&self) -> anyhow::Result<SavedNode> {
         Ok(SavedNode {
             node_type: self.node_type.to_string(),
-            label: self.label.clone(),
             params: self.params
                 .iter()
                 .map(|(name, value)| (name.to_string(), value.clone()))
                 .collect(),
             inputs: self.inputs
                 .iter()
-                .map(|(port, source)| (port.to_string(), SavedPort { node: source.node, port: source.port.to_string() }))
+                .map(|(port, sources)| {
+                    let sources = sources
+                        .iter()
+                        .map(|source| SavedPort { node: source.node, port: source.port.to_string() })
+                        .collect();
+                    (port.to_string(), sources)
+                })
                 .collect(),
             node: serde_json::to_value(&self.node)?
         })
@@ -195,30 +197,35 @@ impl GraphNode {
             .collect::<Vec<_>>();
         ports.sort();
 
-        // point every input port at the restored output port feeding it
+        // point every input port at the restored output ports feeding it
         let mut inputs = HashMap::with_capacity(ports.len());
         for port in ports {
-            let source = saved.inputs
+            let saved_sources = saved.inputs
                 .get(port)
+                .filter(|sources| !sources.is_empty())
                 .with_context(|| format!("input port {port} is not connected"))?;
-            let source_node = restored
-                .get(&source.node)
-                .with_context(|| format!("node {} is missing or does not run before it", source.node))?;
-            let source_port = *source_node.node
-                .output_sizes()
-                .get_key_value(source.port.as_str())
-                .with_context(|| format!("{} has no output port {}", source_node.describe(source.node), source.port))?
-                .0;
-            inputs.insert(port, ModelPort { node: source.node, port: source_port });
+            let mut sources = Vec::with_capacity(saved_sources.len());
+            for source in saved_sources {
+                let source_node = restored
+                    .get(&source.node)
+                    .with_context(|| format!("node {} is missing or does not run before it", source.node))?;
+                let source_port = *source_node.node
+                    .output_sizes()
+                    .get_key_value(source.port.as_str())
+                    .with_context(|| format!("{} has no output port {}", source_node.describe(source.node), source.port))?
+                    .0;
+                sources.push(ModelPort { node: source.node, port: source_port });
+            }
+            inputs.insert(port, sources);
         }
 
         let node = serde_json::from_value::<Box<dyn ModelNode>>(saved.node).context("failed to read the node")?;
-        Ok(Self::new(node, node_type.name, saved.label, params, inputs))
+        Ok(Self::new(node, node_type.name, params, inputs))
     }
 
-    /// A readable name for this node, whose ID is `id`, such as `Weights node "hidden"`.
+    /// A readable name for this node, whose ID is `id`, such as `Weights node 3f2a9c1e`.
     pub fn describe(&self, id: Uuid) -> String {
-        describe_node(id, self.node_type, self.label.as_deref())
+        describe_node(id, self.node_type)
     }
 }
 
@@ -283,7 +290,7 @@ impl GraphModel {
             let saved_node = saved_nodes
                 .remove(id)
                 .with_context(|| format!("node {id} is in the run order twice or was not saved"))?;
-            let name = describe_node(*id, &saved_node.node_type, saved_node.label.as_deref());
+            let name = describe_node(*id, &saved_node.node_type);
             let node = GraphNode::restore(saved_node, &nodes).with_context(|| format!("cannot load {name}"))?;
             nodes.insert(*id, node);
         }
@@ -386,11 +393,105 @@ impl GraphModel {
         Ok(total_loss / data.rows as f32)
     }
 
+    /// Trains this model until its loss stops improving, printing progress every 100 epochs and
+    /// the final loss, scores, and training time when it stops.
+    ///
+    /// # Errors
+    /// * Training fails, see `train_with_progress`.
+    pub fn train_until_stop_improvement(
+        &mut self,
+        data: &DataSheet,
+        learning_rate: f32,
+        batch_size: usize,
+        min_req_improve: f32,
+        max_epoch_no_improve: u32
+    ) -> anyhow::Result<()> {
+        let summary = self.train_with_progress(
+            data,
+            learning_rate,
+            batch_size,
+            min_req_improve,
+            max_epoch_no_improve,
+            100,
+            &AtomicBool::new(false),
+            |progress| println!("Epoch {}:  Loss {:.4}  {}", progress.epoch, progress.loss, progress.evaluation)
+        )?;
+        println!(
+            "Stopped at epoch {}: loss plateaued at {:.4}, {}, training took {} ms",
+            summary.epochs, summary.best_loss, summary.evaluation, summary.duration.as_millis()
+        );
+        Ok(())
+    }
+
+    /// Trains this model until its loss stops improving, reporting progress as it goes.
+    ///
+    /// Runs epochs until `max_epoch_no_improve` epochs in a row fail to lower the best loss by at
+    /// least the `min_req_improve` fraction, or until `stop` is set.  `stop` is checked after
+    /// every epoch, keeping what was learned so far.  Every `report_every` epochs (0 never) the
+    /// model is scored on the training rows and `on_progress` is called with the scores.
+    ///
+    /// # Errors
+    /// * The rows cannot be encoded, an epoch fails, or the model cannot be scored.
+    #[allow(clippy::too_many_arguments)]
+    pub fn train_with_progress(
+        &mut self,
+        data: &DataSheet,
+        learning_rate: f32,
+        batch_size: usize,
+        min_req_improve: f32,
+        max_epoch_no_improve: u32,
+        report_every: u32,
+        stop: &AtomicBool,
+        mut on_progress: impl FnMut(&TrainingProgress)
+    ) -> anyhow::Result<TrainingSummary> {
+        let start_time = Instant::now();
+        let encoded = self.encode(data)?;
+        let mut best_loss = f32::INFINITY;
+        let mut epochs_without_improvement = 0;
+        let mut epoch = 0;
+
+        loop {
+            let loss = self.train_encoded(&encoded, learning_rate, batch_size)?;
+            epoch += 1;
+
+            // only a big enough drop resets the count of epochs without improvement
+            if loss < best_loss * (1.0 - min_req_improve) {
+                best_loss = loss;
+                epochs_without_improvement = 0;
+            } else {
+                epochs_without_improvement += 1;
+            }
+
+            // report progress every few epochs
+            if report_every > 0 && epoch % report_every == 0 {
+                on_progress(&TrainingProgress {
+                    epoch,
+                    loss,
+                    best_loss,
+                    evaluation: self.evaluate_encoded(&encoded)?,
+                    elapsed: start_time.elapsed()
+                });
+            }
+
+            // stop and summarize once the loss has plateaued or a stop was asked for
+            let stopped = stop.load(Ordering::Relaxed);
+            if stopped || epochs_without_improvement >= max_epoch_no_improve {
+                return Ok(TrainingSummary {
+                    epochs: epoch,
+                    stopped,
+                    best_loss,
+                    evaluation: self.evaluate_encoded(&encoded)?,
+                    duration: start_time.elapsed()
+                });
+            }
+        }
+    }
+
     /// Scores every output column of a data sheet's rows, output node by output node.
     ///
     /// # Errors
     /// * The rows cannot be encoded or scored, see `evaluate_encoded`.
-    pub fn evaluate(&self, data: &DataSheet) -> anyhow::Result<Vec<ColumnScore>> {
+    pub fn evaluate(&self, data: &DataSheet) -> anyhow::Result<Evaluation> {
         self.evaluate_encoded(&self.encode(data)?)
     }
 
@@ -399,7 +500,7 @@ impl GraphModel {
     /// # Errors
     /// * `data` has no rows or is missing an output node's targets.
     /// * A node fails to run or an output node cannot score its outputs.
-    pub fn evaluate_encoded(&self, data: &EncodedGraphSheet) -> anyhow::Result<Vec<ColumnScore>> {
+    pub fn evaluate_encoded(&self, data: &EncodedGraphSheet) -> anyhow::Result<Evaluation> {
         anyhow::ensure!(data.rows > 0, "no rows to evaluate");
 
         let outputs = self.forward(&data.inputs)?;
@@ -415,7 +516,7 @@ impl GraphModel {
                 .with_context(|| format!("failed to score {}", self.describe(id)))?;
             scores.extend(node_scores);
         }
-        Ok(scores)
+        Ok(Evaluation::new(scores))
     }
 
     /// Runs one batch forward and backward, then steps every node.  Gives the batch's summed loss.
@@ -455,23 +556,29 @@ impl GraphModel {
                 .get_mut(id)
                 .with_context(|| format!("node {id} is missing"))?;
             let input_grads = node.node
-                .backward(&port_inputs(&node.inputs, &outputs)?, &views(own_outputs), &views(&grad))
+                .backward(&cow_views(&port_inputs(&node.inputs, &outputs)?), &views(own_outputs), &views(&grad))
                 .with_context(|| format!("backward pass failed at {}", node.describe(*id)))?;
 
-            // hand each input port's gradient to the output port feeding it, summing where one
-            // output port feeds several input ports
+            // split each input port's gradient into its sources' columns and hand each part to
+            // the output port it came from, summing where one output port feeds several places
             let mut input_grads = input_grads
                 .into_iter()
                 .collect::<Vec<_>>();
             input_grads.sort_by_key(|(port, _)| *port);
             for (port, input_grad) in input_grads {
-                let source = node.inputs
+                let sources = node.inputs
                     .get(port)
                     .with_context(|| format!("{} gave a gradient for unknown input port {port}", node.describe(*id)))?;
-                let source_grads = grads.entry(source.node).or_default();
-                match source_grads.get_mut(source.port) {
-                    Some(total) => *total += &input_grad,
-                    None => { source_grads.insert(source.port, input_grad); }
+                let mut offset = 0;
+                for source in sources {
+                    let width = source_output(&outputs, source)?.ncols();
+                    let part = input_grad.slice(s![.., offset .. offset + width]);
+                    let source_grads = grads.entry(source.node).or_default();
+                    match source_grads.get_mut(source.port) {
+                        Some(total) => *total += &part,
+                        None => { source_grads.insert(source.port, part.to_owned()); }
+                    }
+                    offset += width;
                 }
             }
         }
@@ -508,7 +615,7 @@ impl GraphModel {
                 None => {
                     let node = self.node(id)?;
                     node.node
-                        .forward(&port_inputs(&node.inputs, &outputs)?)
+                        .forward(&cow_views(&port_inputs(&node.inputs, &outputs)?))
                         .with_context(|| format!("forward pass failed at {}", self.describe(id)))?
                 }
             };
@@ -564,18 +671,45 @@ fn views(ports: &PortArrays) -> HashMap<&'static str, ArrayView2<'_, f32>> {
         .collect()
 }
 
-/// Views of the output ports feeding each of a node's input ports.
+/// Views of borrowed or joined port arrays.
+fn cow_views<'a>(ports: &'a HashMap<&'static str, CowArray<'_, f32, Ix2>>) -> HashMap<&'static str, ArrayView2<'a, f32>> {
+    ports
+        .iter()
+        .map(|(port, array)| (*port, array.view()))
+        .collect()
+}
+
+/// The array an output port gave for a batch.
+fn source_output<'a>(outputs: &'a NodeOutputs, source: &ModelPort) -> anyhow::Result<&'a Array2<f32>> {
+    node_outputs(outputs, &source.node)?
+        .get(source.port)
+        .with_context(|| format!("node {} has no output port {}", source.node, source.port))
+}
+
+/// What each of a node's input ports sees: its sources' outputs joined side by side in connection
+/// order.  A port with a single source borrows it rather than copying.
 fn port_inputs<'a>(
-    sources: &HashMap<&'static str, ModelPort>,
+    sources: &HashMap<&'static str, Vec<ModelPort>>,
     outputs: &'a NodeOutputs
-) -> anyhow::Result<HashMap<&'static str, ArrayView2<'a, f32>>> {
+) -> anyhow::Result<HashMap<&'static str, CowArray<'a, f32, Ix2>>> {
     sources
         .iter()
-        .map(|(port, source)| {
-            let array = node_outputs(outputs, &source.node)?
-                .get(source.port)
-                .with_context(|| format!("node {} has no output port {}", source.node, source.port))?;
-            Ok((*port, array.view()))
+        .map(|(port, port_sources)| {
+            let joined = match port_sources.as_slice() {
+                [source] => source_output(outputs, source)?
+                    .view()
+                    .into(),
+                many => {
+                    let views = many
+                        .iter()
+                        .map(|source| source_output(outputs, source).map(Array2::view))
+                        .collect::<anyhow::Result<Vec<_>>>()?;
+                    ndarray::concatenate(Axis(1), &views)
+                        .with_context(|| format!("sources of input port {port} have different row counts"))?
+                        .into()
+                }
+            };
+            Ok((*port, joined))
         })
         .collect()
 }
@@ -587,15 +721,14 @@ mod tests {
     use crate::{
         data::{DataType, DesignSchema, SchemaEntry},
         designer::ModelDesigner,
-        graph::designer::{GraphDesigner, tests::{hidden_layer_graph, sheet}},
+        graph::designer::{GraphDesigner, tests::{hidden_layer_graph, joined_branches_graph, sheet}},
         layers::{input_schema::InputSchema, output_schema::OutputSchema, weights::Weights}
     };
 
     /// The hidden layer graph built from the test sheet, trained for a few epochs.
     fn trained_model() -> anyhow::Result<(GraphModel, DataSheet)> {
         let sheet = sheet()?;
-        let (mut designer, ids) = hidden_layer_graph()?;
-        designer.set_label(ids[2], Some("relu".into()))?;
+        let (designer, _) = hidden_layer_graph()?;
         let mut model = designer.build(&sheet)?;
 
         let encoded = model.encode(&sheet)?;
@@ -622,15 +755,39 @@ mod tests {
     }
 
     #[test]
-    fn labels_and_node_types_survive_loading() -> anyhow::Result<()> {
+    fn node_types_survive_loading() -> anyhow::Result<()> {
         let (model, _) = trained_model()?;
 
         let loaded = GraphModel::deserialize(&model.serialize()?)?;
 
         for id in model.order() {
-            assert_eq!(loaded.describe(id), model.describe(id));
+            assert_eq!(loaded.nodes()[id].node_type(), model.nodes()[id].node_type());
         }
-        assert!(loaded.order().iter().any(|id| loaded.describe(id) == "ZeroNegative node \"relu\""));
+        Ok(())
+    }
+
+    #[test]
+    fn files_saved_with_labels_still_load() -> anyhow::Result<()> {
+        let (model, sheet) = trained_model()?;
+        let (designer, _) = hidden_layer_graph()?;
+        let label = |saved: &str| -> anyhow::Result<String> {
+            let mut saved = serde_json::from_str::<Value>(saved)?;
+            let nodes = saved["nodes"]
+                .as_object_mut()
+                .context("saved nodes are not a map")?;
+            for node in nodes.values_mut() {
+                node["label"] = "old name".into();
+            }
+            Ok(saved.to_string())
+        };
+
+        let loaded = GraphModel::deserialize(&label(&model.serialize()?)?)?;
+        let loaded_designer = GraphDesigner::deserialize(&label(&designer.serialize()?)?)?;
+
+        // the labels are dropped, so saving gives back the files from before they were added
+        assert_eq!(loaded.serialize()?, model.serialize()?);
+        assert_eq!(loaded.evaluate(&sheet)?, model.evaluate(&sheet)?);
+        assert_eq!(loaded_designer.serialize()?, designer.serialize()?);
         Ok(())
     }
 
@@ -716,14 +873,13 @@ mod tests {
 
     #[test]
     fn designs_round_trip_and_still_build() -> anyhow::Result<()> {
-        let (mut designer, ids) = hidden_layer_graph()?;
-        designer.set_label(ids[1], Some("hidden".into()))?;
+        let (designer, ids) = hidden_layer_graph()?;
 
         let saved = designer.serialize()?;
         let mut loaded = GraphDesigner::deserialize(&saved)?;
 
         assert_eq!(loaded.serialize()?, saved);
-        assert_eq!(loaded.describe(ids[1]), "Weights node \"hidden\"");
+        assert_eq!(loaded.describe(ids[1]), designer.describe(ids[1]));
         loaded.build(&sheet()?)?;
 
         // nodes added after loading rank after every loaded node
@@ -745,6 +901,90 @@ mod tests {
         let error = GraphDesigner::deserialize(&saved.to_string()).expect_err("unknown node type loaded");
 
         assert!(format!("{error:#}").contains("no node type named NotANode"), "{error:#}");
+        Ok(())
+    }
+
+    /// Rewrites a saved graph as version 1, where every input port has exactly one source.
+    fn as_version_1(saved: &str) -> anyhow::Result<String> {
+        let mut saved = serde_json::from_str::<Value>(saved)?;
+        saved["version"] = 1.into();
+        let nodes = saved["nodes"]
+            .as_object_mut()
+            .context("saved nodes are not a map")?;
+        for node in nodes.values_mut() {
+            let inputs = node["inputs"]
+                .as_object_mut()
+                .context("saved inputs are not a map")?;
+            for sources in inputs.values_mut() {
+                let [source] = sources
+                    .as_array()
+                    .context("saved sources are not a list")?
+                    .as_slice() else { anyhow::bail!("expected one source but got {sources}") };
+                *sources = source.clone();
+            }
+        }
+        Ok(saved.to_string())
+    }
+
+    #[test]
+    fn version_1_models_and_designs_still_load() -> anyhow::Result<()> {
+        let (model, _) = trained_model()?;
+        let (designer, _) = hidden_layer_graph()?;
+
+        let loaded = GraphModel::deserialize(&as_version_1(&model.serialize()?)?)?;
+        let loaded_designer = GraphDesigner::deserialize(&as_version_1(&designer.serialize()?)?)?;
+
+        assert_eq!(loaded.serialize()?, model.serialize()?);
+        assert_eq!(loaded_designer.serialize()?, designer.serialize()?);
+        Ok(())
+    }
+
+    #[test]
+    fn joined_models_are_the_same_after_loading() -> anyhow::Result<()> {
+        let sheet = sheet()?;
+        let (designer, [_, _, joined]) = joined_branches_graph()?;
+        let mut model = GraphDesigner::deserialize(&designer.serialize()?)?.build(&sheet)?;
+        model.train(&sheet, 0.05, 4)?;
+
+        let loaded = GraphModel::deserialize(&model.serialize()?)?;
+
+        assert_eq!(loaded.nodes()[&joined].inputs(), model.nodes()[&joined].inputs());
+        assert_eq!(loaded.evaluate(&sheet)?, model.evaluate(&sheet)?);
+        for row in sheet.iter() {
+            assert_eq!(loaded.predict(row)?, model.predict(row)?);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn training_stops_after_the_epoch_a_stop_is_asked_in() -> anyhow::Result<()> {
+        let (mut model, sheet) = trained_model()?;
+        let mut reports = Vec::new();
+
+        let summary = model.train_with_progress(
+            &sheet, 0.05, 4, 1e-4, 1000, 1, &AtomicBool::new(true), |progress| reports.push(progress.epoch)
+        )?;
+
+        assert!(summary.stopped);
+        assert_eq!(summary.epochs, 1);
+        assert_eq!(reports, vec![1]);
+        assert_eq!(summary.evaluation, model.evaluate(&sheet)?);
+        Ok(())
+    }
+
+    #[test]
+    fn training_runs_until_the_loss_plateaus() -> anyhow::Result<()> {
+        let (mut model, sheet) = trained_model()?;
+        let mut reports = 0;
+
+        let summary = model.train_with_progress(
+            &sheet, 0.05, 4, 1e-4, 20, 10, &AtomicBool::new(false), |_| reports += 1
+        )?;
+
+        assert!(!summary.stopped);
+        assert!(summary.epochs >= 20);
+        assert_eq!(reports, summary.epochs / 10);
+        assert!(summary.best_loss.is_finite());
         Ok(())
     }
 }

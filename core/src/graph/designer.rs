@@ -8,16 +8,22 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
-    data::{DataSheet, DataStorage},
-    graph::{check_format, describe_node, mark_format, model::{GraphModel, GraphNode, ModelPort}, static_params},
-    nodes::{InputSize, PortSizes, registry::node_type}
+    data::{DataSheet, DataStorage, DataType, DesignSchema, SchemaEntry},
+    graph::{check_format, describe_node, mark_format, model::{GraphModel, GraphNode, ModelPort}, port_sources, static_params},
+    nodes::{
+        InputSize, PortSizes,
+        input_cell::{INPUT_COLUMN, column_of},
+        output_cell::OUTPUT_COLUMN,
+        registry::node_type
+    }
 };
 
 /// The `format` field of saved graph designs.
 const DESIGNER_FORMAT: &str = "tutor-graph-designer";
 
-/// The newest version of saved graph designs this code reads and the version it writes.
-const DESIGNER_VERSION: u32 = 1;
+/// The newest version of saved graph designs this code reads and the version it writes.  Version
+/// 2 lists several sources per input port.
+const DESIGNER_VERSION: u32 = 2;
 
 /// The graph of a model before it is fitted to any data, built into a [`GraphModel`] once sample
 /// data is available.
@@ -42,22 +48,21 @@ pub struct GraphDesigner {
 ///
 /// Fields:
 /// * node_type: The stable ID of the node's registered [`NodeType`](crate::nodes::registry::NodeType).
-/// * label: An optional name for the node, used in place of its ID in errors.
 /// * rank: When the node was added relative to the others, lower first.
 /// * params: Settings changed from their defaults, keyed by param name.
-/// * inputs: The output port feeding each connected input port, keyed by input port name.
+/// * inputs: The output ports feeding each connected input port, keyed by input port name, in
+///   the order they are joined side by side.
 #[derive(Getters, CopyGetters, Debug, Clone, Serialize, Deserialize)]
 pub struct DesignNode {
     #[getset(get = "pub")]
     node_type: String,
-    #[getset(get = "pub")]
-    label: Option<String>,
     #[getset(get_copy = "pub")]
     rank: u64,
     #[getset(get = "pub")]
     params: HashMap<String, DataStorage>,
     #[getset(get = "pub")]
-    inputs: HashMap<String, DesignPort>
+    #[serde(deserialize_with = "port_sources")]
+    inputs: HashMap<String, Vec<DesignPort>>
 }
 
 /// An output port of a node in a [`GraphDesigner`].
@@ -140,7 +145,6 @@ impl GraphDesigner {
 
         self.nodes.insert(id, DesignNode {
             node_type: node_type_name.to_string(),
-            label: None,
             rank: self.next_rank,
             params: HashMap::new(),
             inputs: HashMap::new()
@@ -158,17 +162,11 @@ impl GraphDesigner {
             .remove(&id)
             .with_context(|| format!("no node {id} to remove"))?;
         for node in self.nodes.values_mut() {
-            node.inputs.retain(|_, source| source.node != id);
+            for sources in node.inputs.values_mut() {
+                sources.retain(|source| source.node != id);
+            }
+            node.inputs.retain(|_, sources| !sources.is_empty());
         }
-        Ok(())
-    }
-
-    /// Names a node, or clears its name with `None`.  Labels need not be unique.
-    ///
-    /// # Errors
-    /// * There is no node `id`.
-    pub fn set_label(&mut self, id: Uuid, label: Option<String>) -> anyhow::Result<()> {
-        self.node_mut(id)?.label = label;
         Ok(())
     }
 
@@ -186,9 +184,9 @@ impl GraphDesigner {
         Ok(())
     }
 
-    /// Connects an output port to an input port, replacing whatever fed that input port before.
-    /// The port names are checked when the graph is built, since a node's ports may depend on its
-    /// params.
+    /// Connects an output port to an input port, after any sources already feeding it.  An input
+    /// port with several sources sees them joined side by side in connection order.  The port
+    /// names are checked when the graph is built, since a node's ports may depend on its params.
     ///
     /// # Errors
     /// * There is no node `from` or `to`.
@@ -196,28 +194,100 @@ impl GraphDesigner {
         anyhow::ensure!(self.nodes.contains_key(&from), "no node {from} to connect from");
         self.node_mut(to)?
             .inputs
-            .insert(to_port.to_string(), DesignPort { node: from, port: from_port.to_string() });
+            .entry(to_port.to_string())
+            .or_default()
+            .push(DesignPort { node: from, port: from_port.to_string() });
         Ok(())
     }
 
-    /// Disconnects whatever feeds an input port, if anything.
+    /// Disconnects one source of an input port, the first if the same source feeds it twice.
     ///
     /// # Errors
-    /// * There is no node `to`.
-    pub fn disconnect(&mut self, to: Uuid, to_port: &str) -> anyhow::Result<()> {
-        self.node_mut(to)?
-            .inputs
-            .remove(to_port);
+    /// * There is no node `to`, or `from`'s `from_port` does not feed `to_port`.
+    pub fn disconnect(&mut self, from: Uuid, from_port: &str, to: Uuid, to_port: &str) -> anyhow::Result<()> {
+        let described = self.describe(to);
+        let inputs = &mut self.node_mut(to)?.inputs;
+        let sources = inputs
+            .get_mut(to_port)
+            .with_context(|| format!("input port {to_port} of {described} is not connected"))?;
+        let index = sources
+            .iter()
+            .position(|source| source.node == from && source.port == from_port)
+            .with_context(|| format!("output port {from_port} of node {from} does not feed input port {to_port} of {described}"))?;
+        sources.remove(index);
+        if sources.is_empty() { inputs.remove(to_port); }
         Ok(())
     }
 
-    /// A readable name for a node, such as `Weights node "hidden"`, or `Weights node 3f2a9c1e`
-    /// when it has no label.  Used in errors in place of the full ID.
+    /// Moves the source at index `from` of an input port to index `to`, shifting the sources
+    /// between, which changes where its values sit when the sources are joined.
+    ///
+    /// # Errors
+    /// * There is no node `id`, or `port` has no source at `from` or `to`.
+    pub fn move_source(&mut self, id: Uuid, port: &str, from: usize, to: usize) -> anyhow::Result<()> {
+        let described = self.describe(id);
+        let sources = self
+            .node_mut(id)?
+            .inputs
+            .get_mut(port)
+            .with_context(|| format!("input port {port} of {described} is not connected"))?;
+        anyhow::ensure!(
+            from < sources.len() && to < sources.len(),
+            "input port {port} of {described} has {} sources, so cannot move source {from} to {to}", sources.len()
+        );
+        let source = sources.remove(from);
+        sources.insert(to, source);
+        Ok(())
+    }
+
+    /// A readable name for a node, its type and the start of its ID, such as
+    /// `Weights node 3f2a9c1e`.  Used in errors in place of the full ID.
     pub fn describe(&self, id: Uuid) -> String {
         match self.nodes.get(&id) {
-            Some(node) => describe_node(id, &node.node_type, node.label.as_deref()),
+            Some(node) => describe_node(id, &node.node_type),
             None => format!("missing node {id}")
         }
+    }
+
+    /// The data sheet columns this design reads and predicts, worked out from its column nodes:
+    /// an input for every `InputColumn` node and an output for every `OutputColumn` node, each
+    /// list in the order the nodes were added.  A column read by several nodes is listed once.
+    ///
+    /// # Errors
+    /// * A column node has no column name or an unknown data type.
+    /// * A column is given two data types, or is both read and predicted.
+    pub fn schema(&self) -> anyhow::Result<DesignSchema> {
+        let mut nodes = self.nodes
+            .iter()
+            .collect::<Vec<_>>();
+        nodes.sort_by_key(|(_, node)| node.rank);
+
+        let mut schema = DesignSchema::default();
+        let mut seen: HashMap<String, (DataType, bool)> = HashMap::new();
+        for (id, node) in nodes {
+            let is_input = match node.node_type.as_str() {
+                INPUT_COLUMN => true,
+                OUTPUT_COLUMN => false,
+                _ => continue
+            };
+            let params = static_params(node_type(&node.node_type)?, &node.params)?;
+            let (name, data_type) = column_of(&params).with_context(|| format!("{} is invalid", self.describe(*id)))?;
+            anyhow::ensure!(!name.trim().is_empty(), "{} has no column set", self.describe(*id));
+
+            // a column seen before must be read the same way again
+            if let Some((found_type, found_input)) = seen.get(name) {
+                anyhow::ensure!(*found_input == is_input, "column \"{name}\" is both read and predicted");
+                anyhow::ensure!(
+                    *found_type == data_type,
+                    "column \"{name}\" is given as both {found_type:?} and {data_type:?}"
+                );
+                continue;
+            }
+            seen.insert(name.to_string(), (data_type, is_input));
+            let entries = if is_input { &mut schema.inputs } else { &mut schema.outputs };
+            entries.push(SchemaEntry { name: name.to_string(), data_type });
+        }
+        Ok(schema)
     }
 
     /// Builds this graph into a [`GraphModel`] fitted to some sample data.
@@ -228,7 +298,7 @@ impl GraphDesigner {
     /// # Errors
     /// * `sample_data` is empty, or the graph is empty or has a cycle.
     /// * An input port is unconnected, or a connection names a port that does not exist.
-    /// * A connection's width does not match a fixed width input port.
+    /// * The total width of a port's sources does not match a fixed width input port.
     /// * A node cannot be created from its params and the sample data.
     /// * The graph has no input or output nodes, or cannot run the sample row.
     pub fn build(&self, sample_data: &DataSheet) -> anyhow::Result<GraphModel> {
@@ -253,7 +323,8 @@ impl GraphDesigner {
         Ok(model)
     }
 
-    /// Creates one node, sizing its input ports from the already built nodes feeding them.
+    /// Creates one node, sizing each input port as the total width of the already built output
+    /// ports feeding it.
     fn build_node(
         &self,
         id: Uuid,
@@ -274,7 +345,7 @@ impl GraphDesigner {
             anyhow::bail!("it has no input port {port}");
         }
 
-        // size every input port from the output port feeding it, in port name order so the
+        // size every input port from the output ports feeding it, in port name order so the
         // first error is always the same one
         let mut ports = available_inputs
             .iter()
@@ -283,31 +354,40 @@ impl GraphDesigner {
         let mut sizes = PortSizes::with_capacity(ports.len());
         let mut inputs = HashMap::with_capacity(ports.len());
         for (port, available) in ports {
-            let source = design
+            let sources = design
                 .inputs
                 .get(*port)
+                .filter(|sources| !sources.is_empty())
                 .with_context(|| format!("input port {port} is not connected"))?;
-            let source_sizes = built
-                .get(&source.node)
-                .with_context(|| format!("{} was not built before it", self.describe(source.node)))?
-                .node()
-                .output_sizes();
-            let (source_port, size) = source_sizes
-                .get_key_value(source.port.as_str())
-                .with_context(|| format!("{} has no output port {}", self.describe(source.node), source.port))?;
+
+            // the port is as wide as all of its sources side by side
+            let mut size = 0;
+            let mut model_sources = Vec::with_capacity(sources.len());
+            for source in sources {
+                let source_sizes = built
+                    .get(&source.node)
+                    .with_context(|| format!("{} was not built before it", self.describe(source.node)))?
+                    .node()
+                    .output_sizes();
+                let (source_port, source_size) = source_sizes
+                    .get_key_value(source.port.as_str())
+                    .with_context(|| format!("{} has no output port {}", self.describe(source.node), source.port))?;
+                size += source_size;
+                model_sources.push(ModelPort { node: source.node, port: source_port });
+            }
             if let InputSize::Static(expected) = available.size() {
                 anyhow::ensure!(
-                    expected == size,
+                    *expected == size,
                     "input port {port} takes {expected} values but is fed {size}"
                 );
             }
 
-            sizes.insert(*port, *size);
-            inputs.insert(*port, ModelPort { node: source.node, port: source_port });
+            sizes.insert(*port, size);
+            inputs.insert(*port, model_sources);
         }
 
         let node = (node_type.create)(sample_data, &params, &sizes)?;
-        Ok(GraphNode::new(node, node_type.name, design.label.clone(), params, inputs))
+        Ok(GraphNode::new(node, node_type.name, params, inputs))
     }
 
     /// Orders the nodes so every node comes after all of its inputs.  Whenever several nodes are
@@ -321,6 +401,7 @@ impl GraphDesigner {
         for (id, node) in &self.nodes {
             let sources = node.inputs
                 .values()
+                .flatten()
                 .map(|source| source.node)
                 .collect::<BTreeSet<_>>();
             waiting.insert(*id, sources.len());
@@ -393,7 +474,7 @@ impl GraphDesigner {
 pub(crate) mod tests {
     use super::*;
 
-    use crate::{data::{DataType, DesignSchema, SchemaEntry}, nodes::{INPUT_PORT, OUTPUT_PORT}};
+    use crate::{data::{DataType, DesignSchema, SchemaEntry}, nodes::{INPUT_PORT, OUTPUT_PORT, input_cell::{COLUMN_PARAM, DATA_TYPE_PARAM}}};
 
     /// A sheet with input `x` (decimal) and output `label` (enum), `high` above 10.
     pub(crate) fn sheet() -> anyhow::Result<DataSheet> {
@@ -408,15 +489,30 @@ pub(crate) mod tests {
         DataSheet::from_csv(schema.to_schema(), &csv)
     }
 
+    /// Adds an input column node reading `x`.
+    pub(crate) fn add_input(designer: &mut GraphDesigner) -> anyhow::Result<Uuid> {
+        let id = designer.add_node("InputColumn")?;
+        designer.set_param(id, COLUMN_PARAM, DataStorage::Enum("x".into()))?;
+        Ok(id)
+    }
+
+    /// Adds an output column node predicting `label`.
+    pub(crate) fn add_output(designer: &mut GraphDesigner) -> anyhow::Result<Uuid> {
+        let id = designer.add_node("OutputColumn")?;
+        designer.set_param(id, COLUMN_PARAM, DataStorage::Enum("label".into()))?;
+        designer.set_param(id, DATA_TYPE_PARAM, DataStorage::Enum("Enum".into()))?;
+        Ok(id)
+    }
+
     /// Input → Weights → ZeroNegative → Weights → Output, giving the designer and the node IDs.
     pub(crate) fn hidden_layer_graph() -> anyhow::Result<(GraphDesigner, [Uuid; 5])> {
         let mut designer = GraphDesigner::new();
         let ids = [
-            designer.add_node("InputSchema")?,
+            add_input(&mut designer)?,
             designer.add_node("Weights")?,
             designer.add_node("ZeroNegative")?,
             designer.add_node("Weights")?,
-            designer.add_node("OutputSchema")?
+            add_output(&mut designer)?
         ];
         designer.set_param(ids[1], "depth", DataStorage::Integer(4))?;
         designer.set_param(ids[3], "depth", DataStorage::Integer(2))?;
@@ -437,18 +533,15 @@ pub(crate) mod tests {
             model.train_encoded(&encoded, 0.05, 4)?;
         }
 
-        let scores = model.evaluate_encoded(&encoded)?;
-        let [crate::model::ColumnScore::Accuracy { accuracy, .. }] = scores.as_slice() else {
-            anyhow::bail!("expected one accuracy score but got {scores:?}");
-        };
-        assert!(*accuracy >= 0.9, "accuracy {accuracy} is too low");
+        let accuracy = accuracy(&model.evaluate_encoded(&encoded)?)?;
+        assert!(accuracy >= 0.9, "accuracy {accuracy} is too low");
         Ok(())
     }
 
     #[test]
     fn unconnected_input_ports_fail_to_build() -> anyhow::Result<()> {
         let (mut designer, ids) = hidden_layer_graph()?;
-        designer.disconnect(ids[2], INPUT_PORT)?;
+        designer.disconnect(ids[1], OUTPUT_PORT, ids[2], INPUT_PORT)?;
 
         let error = designer
             .build(&sheet()?)
@@ -504,10 +597,15 @@ pub(crate) mod tests {
         // two output nodes reading the same scores, the later one with the lower ID
         let [input, weights, first_output, second_output] = [8, 9, 7, 1].map(Uuid::from_u128);
         let mut designer = GraphDesigner::new();
-        designer.insert_node(input, "InputSchema")?;
+        designer.insert_node(input, "InputColumn")?;
         designer.insert_node(weights, "Weights")?;
-        designer.insert_node(first_output, "OutputSchema")?;
-        designer.insert_node(second_output, "OutputSchema")?;
+        designer.insert_node(first_output, "OutputColumn")?;
+        designer.insert_node(second_output, "OutputColumn")?;
+        designer.set_param(input, COLUMN_PARAM, DataStorage::Enum("x".into()))?;
+        for output in [first_output, second_output] {
+            designer.set_param(output, COLUMN_PARAM, DataStorage::Enum("label".into()))?;
+            designer.set_param(output, DATA_TYPE_PARAM, DataStorage::Enum("Enum".into()))?;
+        }
         designer.set_param(weights, "depth", DataStorage::Integer(2))?;
         designer.connect(input, OUTPUT_PORT, weights, INPUT_PORT)?;
         designer.connect(weights, OUTPUT_PORT, first_output, INPUT_PORT)?;
@@ -532,26 +630,182 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn errors_name_nodes_by_label() -> anyhow::Result<()> {
+    fn errors_name_nodes_by_type_and_short_id() -> anyhow::Result<()> {
         let (mut designer, ids) = hidden_layer_graph()?;
-        designer.set_label(ids[2], Some("relu".into()))?;
-        designer.disconnect(ids[2], INPUT_PORT)?;
+        designer.disconnect(ids[1], OUTPUT_PORT, ids[2], INPUT_PORT)?;
 
         let error = designer
             .build(&sheet()?)
             .expect_err("graph with an unconnected port built");
 
-        assert!(format!("{error:#}").contains("ZeroNegative node \"relu\""), "{error:#}");
+        assert!(format!("{error:#}").contains(&designer.describe(ids[2])), "{error:#}");
         Ok(())
     }
 
     #[test]
-    fn unlabelled_nodes_are_named_by_type_and_short_id() -> anyhow::Result<()> {
+    fn nodes_are_named_by_type_and_short_id() -> anyhow::Result<()> {
         let id = Uuid::from_u128(0xabcdef12_0000_0000_0000_000000000000);
         let mut designer = GraphDesigner::new();
         designer.insert_node(id, "Weights")?;
 
         assert_eq!(designer.describe(id), "Weights node abcdef12");
+        Ok(())
+    }
+
+    /// Two input branches, each `x` through its own `Weights` node, joined into one `Weights`
+    /// node that feeds the output.  Gives the designer and the IDs of the first and second branch
+    /// `Weights` nodes and the joining `Weights` node.
+    pub(crate) fn joined_branches_graph() -> anyhow::Result<(GraphDesigner, [Uuid; 3])> {
+        let mut designer = GraphDesigner::new();
+        let first_input = add_input(&mut designer)?;
+        let second_input = add_input(&mut designer)?;
+        let first = designer.add_node("Weights")?;
+        let second = designer.add_node("Weights")?;
+        let relu = designer.add_node("ZeroNegative")?;
+        let joined = designer.add_node("Weights")?;
+        let output = add_output(&mut designer)?;
+        designer.set_param(first, "depth", DataStorage::Integer(3))?;
+        designer.set_param(second, "depth", DataStorage::Integer(2))?;
+        designer.set_param(joined, "depth", DataStorage::Integer(2))?;
+        designer.connect(first_input, OUTPUT_PORT, first, INPUT_PORT)?;
+        designer.connect(second_input, OUTPUT_PORT, second, INPUT_PORT)?;
+        designer.connect(first, OUTPUT_PORT, relu, INPUT_PORT)?;
+        designer.connect(relu, OUTPUT_PORT, joined, INPUT_PORT)?;
+        designer.connect(second, OUTPUT_PORT, joined, INPUT_PORT)?;
+        designer.connect(joined, OUTPUT_PORT, output, INPUT_PORT)?;
+        Ok((designer, [first, second, joined]))
+    }
+
+    /// The single accuracy score of an evaluation.
+    fn accuracy(evaluation: &crate::model::Evaluation) -> anyhow::Result<f32> {
+        let [crate::model::ColumnScore::Accuracy { accuracy, .. }] = evaluation.columns().as_slice() else {
+            anyhow::bail!("expected one accuracy score but got {evaluation:?}");
+        };
+        Ok(*accuracy)
+    }
+
+    #[test]
+    fn joined_branches_train_and_predict() -> anyhow::Result<()> {
+        let sheet = sheet()?;
+        let (designer, [_, _, joined]) = joined_branches_graph()?;
+        let mut model = designer.build(&sheet)?;
+
+        // the joining node sees both branches side by side, 3 + 2 values wide
+        assert_eq!(model.nodes()[&joined].inputs()[INPUT_PORT].len(), 2);
+
+        let encoded = model.encode(&sheet)?;
+        for _ in 0 .. 500 {
+            model.train_encoded(&encoded, 0.05, 4)?;
+        }
+
+        let accuracy = accuracy(&model.evaluate_encoded(&encoded)?)?;
+        assert!(accuracy >= 0.9, "accuracy {accuracy} is too low");
+        for row in sheet.iter() {
+            assert_eq!(model.predict(row)?.len(), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn joined_branches_both_get_gradients() -> anyhow::Result<()> {
+        let sheet = sheet()?;
+        let (designer, [first, second, _]) = joined_branches_graph()?;
+        let mut model = designer.build(&sheet)?;
+        let saved = |model: &GraphModel, id: Uuid| serde_json::to_value(model.nodes()[&id].node());
+        let before = [saved(&model, first)?, saved(&model, second)?];
+
+        model.train(&sheet, 0.05, 20)?;
+
+        // a node that got no gradient would save exactly as before
+        for (id, old) in [first, second].into_iter().zip(before) {
+            assert_ne!(saved(&model, id)?, old, "{} did not train", model.describe(&id));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn joined_ports_are_as_wide_as_all_their_sources() -> anyhow::Result<()> {
+        let (mut designer, ids) = hidden_layer_graph()?;
+
+        // the output takes 2 values, but two 2 wide sources give 4
+        designer.connect(ids[3], OUTPUT_PORT, ids[4], INPUT_PORT)?;
+
+        let error = designer
+            .build(&sheet()?)
+            .expect_err("graph with too wide a port built");
+
+        assert!(format!("{error:#}").contains("needs 2 scores but is fed 4"), "{error:#}");
+        Ok(())
+    }
+
+    #[test]
+    fn disconnect_removes_one_source() -> anyhow::Result<()> {
+        let (mut designer, [first, second, joined]) = joined_branches_graph()?;
+        let relu = designer.nodes()[&joined].inputs()[INPUT_PORT][0].node;
+
+        designer.disconnect(relu, OUTPUT_PORT, joined, INPUT_PORT)?;
+
+        assert_eq!(designer.nodes()[&joined].inputs()[INPUT_PORT], vec![DesignPort { node: second, port: OUTPUT_PORT.into() }]);
+        assert!(designer.disconnect(first, OUTPUT_PORT, joined, INPUT_PORT).is_err());
+        designer.build(&sheet()?)?;
+        Ok(())
+    }
+
+    #[test]
+    fn move_source_reorders_the_join() -> anyhow::Result<()> {
+        let (mut designer, [_, second, joined]) = joined_branches_graph()?;
+
+        designer.move_source(joined, INPUT_PORT, 1, 0)?;
+
+        assert_eq!(designer.nodes()[&joined].inputs()[INPUT_PORT][0].node, second);
+        assert!(designer.move_source(joined, INPUT_PORT, 0, 2).is_err());
+        designer.build(&sheet()?)?;
+        Ok(())
+    }
+
+    #[test]
+    fn removing_a_branch_keeps_the_other_source() -> anyhow::Result<()> {
+        let (mut designer, [first, second, joined]) = joined_branches_graph()?;
+        let relu = designer.nodes()[&joined].inputs()[INPUT_PORT][0].node;
+
+        designer.remove_node(relu)?;
+        designer.remove_node(first)?;
+
+        assert_eq!(designer.nodes()[&joined].inputs()[INPUT_PORT].len(), 1);
+        assert_eq!(designer.nodes()[&joined].inputs()[INPUT_PORT][0].node, second);
+        Ok(())
+    }
+
+    #[test]
+    fn schemas_come_from_the_column_nodes_in_order() -> anyhow::Result<()> {
+        let (designer, _) = joined_branches_graph()?;
+
+        // both branches read x, which is listed once
+        assert_eq!(designer.schema()?, DesignSchema {
+            inputs: vec![SchemaEntry { name: "x".into(), data_type: DataType::Decimal }],
+            outputs: vec![SchemaEntry { name: "label".into(), data_type: DataType::Enum }]
+        });
+        assert_eq!(designer.schema()?.to_schema().iter().count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn conflicting_or_unset_columns_have_no_schema() -> anyhow::Result<()> {
+        let (mut designer, _) = hidden_layer_graph()?;
+        let other = add_input(&mut designer)?;
+        designer.set_param(other, DATA_TYPE_PARAM, DataStorage::Enum("Integer".into()))?;
+        let conflict = designer.schema().expect_err("x given two data types");
+
+        designer.set_param(other, COLUMN_PARAM, DataStorage::Enum("label".into()))?;
+        designer.set_param(other, DATA_TYPE_PARAM, DataStorage::Enum("Enum".into()))?;
+        let both = designer.schema().expect_err("label read and predicted");
+
+        designer.set_param(other, COLUMN_PARAM, DataStorage::Enum(" ".into()))?;
+        let unset = designer.schema().expect_err("blank column listed");
+
+        assert!(format!("{conflict:#}").contains("given as both Decimal and Integer"), "{conflict:#}");
+        assert!(format!("{both:#}").contains("both read and predicted"), "{both:#}");
+        assert!(format!("{unset:#}").contains("has no column set"), "{unset:#}");
         Ok(())
     }
 }

@@ -142,6 +142,11 @@ pub struct Evaluation {
     columns: Vec<ColumnScore>
 }
 
+impl Evaluation {
+    /// Wraps every output column's score, output node by output node.
+    pub(crate) fn new(columns: Vec<ColumnScore>) -> Self { Self { columns } }
+}
+
 impl fmt::Display for Evaluation {
     /// Writes every column's score, separated by commas.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -153,7 +158,8 @@ impl fmt::Display for Evaluation {
     }
 }
 
-/// A progress report from `Model::train_with_progress`, sent every few epochs.
+/// A progress report from `Model::train_with_progress` or `GraphModel::train_with_progress`,
+/// sent every few epochs.
 ///
 /// Fields:
 /// * epoch: How many epochs have run so far.
@@ -170,7 +176,7 @@ pub struct TrainingProgress {
     pub elapsed: Duration
 }
 
-/// The result of a finished `Model::train_with_progress` run.
+/// The result of a finished `Model::train_with_progress` or `GraphModel::train_with_progress` run.
 ///
 /// Fields:
 /// * epochs: How many epochs ran before the loss plateaued or training was stopped.

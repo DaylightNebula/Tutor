@@ -4,13 +4,12 @@ use anyhow::Context;
 use clap::{Parser, ValueEnum};
 use tutor_core::graph::{designer::GraphDesigner, model::GraphModel};
 
-use crate::{data_set::DataSet, training::{format_scores, train_until_stop_improvement}};
+use crate::data_set::DataSet;
 
 #[cfg(test)]
 mod comparison;
 pub mod data_set;
 mod execute_app;
-mod training;
 
 #[derive(Parser, Debug)]
 #[command(version, about, long_about = None)]
@@ -26,7 +25,8 @@ pub struct Args {
 #[derive(Clone, Copy, ValueEnum, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Mode {
     Train,
-    Execute
+    Execute,
+    Design
 }
 
 #[tokio::main]
@@ -45,14 +45,14 @@ async fn main() -> anyhow::Result<()> {
             let mut model = GraphDesigner::deserialize(&design.serialize()?)?
                 .build(&train)
                 .context("failed to build the graph design")?;
-            train_until_stop_improvement(&mut model, &train, 0.05, 32, 1e-4, 50, 100)?;
+            model.train_until_stop_improvement(&train, 0.05, 32, 1e-4, 50)?;
             let test_len = test.iter().count();
 
             let start_time = Instant::now();
             let evaluation = model.evaluate(&test)?;
             let duration = start_time.elapsed();
 
-            println!("Final scores: {}", format_scores(&evaluation));
+            println!("Final scores: {evaluation}");
             println!(
                 "Took {} ns to run {} predictions or {} ns/prediction",
                 duration.as_nanos(), test_len,
@@ -64,6 +64,21 @@ async fn main() -> anyhow::Result<()> {
                 std::fs::write(&model_path, model.serialize()?)
                     .with_context(|| format!("failed to write model to {model_path}"))?;
             }
+        },
+        Mode::Design => {
+            // write the untrained design for the model editor, by default into the editor's designs
+            let path = match args.model {
+                Some(path) => path,
+                None => {
+                    let name = args.data_set
+                        .to_possible_value()
+                        .context("the data set has no name")?;
+                    format!("../editor/designs/{}.tutordesign", name.get_name())
+                }
+            };
+            std::fs::write(&path, args.data_set.design_file(&train)?)
+                .with_context(|| format!("failed to write the design to {path}"))?;
+            println!("Wrote {path}");
         },
         Mode::Execute => {
             let model_path = args
@@ -80,7 +95,7 @@ async fn main() -> anyhow::Result<()> {
             let evaluation = model.evaluate(&train)?;
             let duration = start_time.elapsed();
 
-            println!("Scores: {}", format_scores(&evaluation));
+            println!("Scores: {evaluation}");
             println!(
                 "Took {} ns to run {} predictions or {} ns/prediction",
                 duration.as_nanos(), data_len,

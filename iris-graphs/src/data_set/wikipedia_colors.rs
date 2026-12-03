@@ -31,12 +31,11 @@ pub(crate) async fn load_data() -> anyhow::Result<(DataSheet, DataSheet)> {
 
 /// Builds an untrained graph with two 64 wide ReLU hidden layers from the encoded color to the
 /// hue, saturation, and lightness.
-pub(crate) fn design_model(num_outputs: usize) -> anyhow::Result<GraphDesigner> {
-    Chain::start()?
-        .weights("hidden 1", 64, 1e-4)?
-        .relu("hidden 1 relu")?
-        .weights("hidden 2", 64, 1e-4)?
-        .relu("hidden 2 relu")?
-        .weights("scores", num_outputs, 1e-4)?
-        .finish()
+pub(crate) fn design_model(chain: Chain) -> anyhow::Result<GraphDesigner> {
+    chain
+        .weights(64, 1e-4)?
+        .relu()?
+        .weights(64, 1e-4)?
+        .relu()?
+        .finish(1e-4)
 }

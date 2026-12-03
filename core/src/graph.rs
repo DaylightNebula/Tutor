@@ -4,6 +4,7 @@
 
 use ahash::HashMap;
 use anyhow::Context;
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -12,18 +13,12 @@ use crate::{data::DataStorage, nodes::{Params, registry::NodeType}};
 pub mod designer;
 pub mod model;
 
-/// A readable name for a node, such as `Weights node "hidden"`, or `Weights node 3f2a9c1e` when
-/// it has no label.
-pub(crate) fn describe_node(id: Uuid, node_type: &str, label: Option<&str>) -> String {
-    match label {
-        Some(label) => format!("{node_type} node \"{label}\""),
-        None => {
-            let short_id = id
-                .simple()
-                .to_string();
-            format!("{node_type} node {}", &short_id[.. 8])
-        }
-    }
+/// A readable name for a node, its type and the start of its ID, such as `Weights node 3f2a9c1e`.
+pub(crate) fn describe_node(id: Uuid, node_type: &str) -> String {
+    let short_id = id
+        .simple()
+        .to_string();
+    format!("{node_type} node {}", &short_id[.. 8])
 }
 
 /// Every param of a node of `node_type`, its value in `values` or else the default, keyed by the
@@ -49,6 +44,36 @@ pub(crate) fn static_params(node_type: &NodeType, values: &HashMap<String, DataS
                 .unwrap_or(param.default_data())
                 .clone();
             (name, value)
+        })
+        .collect())
+}
+
+/// The sources of one saved input port: a single source in version 1 files, a list after.
+///
+/// Variants:
+/// * One: A version 1 port, fed by exactly one source.
+/// * Many: Every source of the port, in connection order.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SavedSources<T> {
+    One(T),
+    Many(Vec<T>)
+}
+
+/// Reads saved input ports keyed by port name, each fed by one source (version 1) or a list of
+/// sources.
+pub(crate) fn port_sources<'de, D, M, T>(deserializer: D) -> Result<M, D::Error>
+where
+    D: Deserializer<'de>,
+    M: FromIterator<(String, Vec<T>)>,
+    T: Deserialize<'de>
+{
+    let saved = std::collections::BTreeMap::<String, SavedSources<T>>::deserialize(deserializer)?;
+    Ok(saved
+        .into_iter()
+        .map(|(port, sources)| match sources {
+            SavedSources::One(source) => (port, vec![source]),
+            SavedSources::Many(sources) => (port, sources)
         })
         .collect())
 }

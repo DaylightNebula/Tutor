@@ -9,9 +9,9 @@ use gearbox::{
     glam::Vec4,
     ui::{Activate, AlignItems, ContextMenu, Display, JustifyContent, Node, Rect, Tone, UiBundle, Val, px, themed::{self, Label}}
 };
-use tutor_core::{data::DataSheet, designer::ModelDesigner, model::{Evaluation, TrainingProgress, TrainingSummary}};
+use tutor_core::{data::DataSheet, model::{Evaluation, TrainingProgress, TrainingSummary}};
 
-use crate::schema::{OverlayPanel, component, has, overlay_of, toggle_panel};
+use crate::{editor::read_design, overlay::{OverlayPanel, component, has, overlay_of, toggle_panel}};
 
 /// How far each training step moves the parameters, the same as the iris trainer uses.
 const LEARNING_RATE: f32 = 0.05;
@@ -74,7 +74,7 @@ impl Plugin for TrainingPlugin {
 /// * test_rows: How many rows the model was tested on.
 /// * summary: How training went, scored on the training rows.
 /// * test: The scores on the test rows, or `None` if there were none.
-/// * bytes: The trained model, saved with postcard as `.tutor` files are.
+/// * bytes: The trained model, saved as the json of a `.tutorgraph` file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrainedModel {
     pub number: usize,
@@ -242,7 +242,7 @@ fn start_training(world: &World, entity: EntityID, editor: &mut DeltosEditor) {
         .find_map(|id| component::<TrainPanel>(world, id)) else { return };
     if lock(&run).running { return }
 
-    // save the design as drawn, including its schema, to train a copy of it
+    // save the design as drawn to train a copy of it, its column nodes giving the csv's columns
     let Some(GraphRoot { graph, .. }) = world
         .hierarchy()
         .ancestors(overlay)
@@ -310,7 +310,7 @@ async fn pick_and_train(design: &str, design_name: &str, run: &SharedRun, stop: 
 /// every `REPORT_EVERY` epochs of progress is passed to `log` as a line of text.
 ///
 /// # Parameters
-/// * design: The design's json, as `ModelDesigner::serialize` writes it.
+/// * design: The design's json, as `ModelEditor::save` writes it.
 /// * design_name: Name of the design's file, kept with the model.
 /// * data_name: Name of the csv file, kept with the model.
 /// * csv: The csv text, starting with a header row.
@@ -318,7 +318,8 @@ async fn pick_and_train(design: &str, design_name: &str, run: &SharedRun, stop: 
 /// * log: Called with each line of progress.
 ///
 /// # Errors
-/// * The design can't be read, or its schema has no inputs, no outputs, or unnamed columns.
+/// * The design can't be read, or its column nodes name no inputs, no outputs, or blank or
+///   conflicting columns, see `GraphDesigner::schema`.
 /// * The csv doesn't fit the schema, see `DataSheet::from_csv`.
 /// * There are too few rows to train on, or the design can't be built or trained on them.
 /// * The trained model can't be saved.
@@ -330,19 +331,12 @@ pub fn train(
     stop: &AtomicBool,
     mut log: impl FnMut(String)
 ) -> anyhow::Result<TrainedModel> {
-    let designer = ModelDesigner::deserialize(design).context("the design can't be read")?;
+    let (designer, _) = read_design(design).context("the design can't be read")?;
     let schema = designer
         .schema()
-        .clone();
-    anyhow::ensure!(!schema.inputs.is_empty(), "the schema has no inputs, add some under SCHEMA");
-    anyhow::ensure!(!schema.outputs.is_empty(), "the schema has no outputs, add some under SCHEMA");
-    anyhow::ensure!(
-        schema.inputs
-            .iter()
-            .chain(&schema.outputs)
-            .all(|entry| !entry.name.trim().is_empty()),
-        "every schema column needs a name"
-    );
+        .context("the design's column nodes don't make a schema")?;
+    anyhow::ensure!(!schema.inputs.is_empty(), "the design reads no columns, add an Input Column node");
+    anyhow::ensure!(!schema.outputs.is_empty(), "the design predicts no columns, add an Output Column node");
 
     // read the rows, then split them alternately into training and test rows
     let sheet = DataSheet::from_csv(schema.to_schema(), csv).with_context(|| format!("{data_name} doesn't fit the schema"))?;
@@ -377,7 +371,10 @@ pub fn train(
         0 => None,
         _ => Some(model.evaluate(&test_rows)?)
     };
-    let bytes = postcard::to_allocvec(&model).context("the trained model can't be saved")?;
+    let bytes = model
+        .serialize()
+        .context("the trained model can't be saved")?
+        .into_bytes();
     Ok(TrainedModel {
         number: 0,
         design: design_name.to_string(),
@@ -520,7 +517,7 @@ fn close_popup(world: &World, entity: EntityID) {
     }
 }
 
-/// Asks where to save `model` as a `.tutor` file in the background, then writes it there.
+/// Asks where to save `model` as a `.tutorgraph` file in the background, then writes it there.
 fn save_model(model: Arc<TrainedModel>, editor: &DeltosEditor) {
     editor.tasks.spawn(Box::pin(async move {
         let result = pick_and_save(&model).await;
@@ -538,7 +535,7 @@ fn save_model(model: Arc<TrainedModel>, editor: &DeltosEditor) {
 async fn pick_and_save(model: &TrainedModel) -> anyhow::Result<Option<String>> {
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_title("Save model")
-        .add_filter("Tutor model", &["tutor"])
+        .add_filter("Tutor graph model", &["tutorgraph"])
         .set_file_name(model_file_name(model))
         .save_file()
         .await else { return Ok(None) };
@@ -549,14 +546,14 @@ async fn pick_and_save(model: &TrainedModel) -> anyhow::Result<Option<String>> {
 }
 
 /// The name a model is offered to be saved as: its design's name and number, such as
-/// `iris-2.tutor`.
+/// `iris-2.tutorgraph`.
 fn model_file_name(model: &TrainedModel) -> String {
     let stem = Path::new(&model.design)
         .file_stem()
         .map_or_else(|| "model".to_string(), |stem| stem
             .to_string_lossy()
             .into_owned());
-    format!("{stem}-{}.tutor", model.number)
+    format!("{stem}-{}.tutorgraph", model.number)
 }
 
 /// The names and values a results popup lists for `model`.
@@ -660,22 +657,37 @@ fn lock(run: &SharedRun) -> MutexGuard<'_, RunState> {
 mod tests {
     use super::*;
     use tutor_core::{
-        data::{DataType, DesignSchema, SchemaEntry},
-        layers::{input_schema::InputSchema, output_schema::OutputSchema, weights::Weights}
+        data::DataStorage,
+        graph::{designer::GraphDesigner, model::GraphModel},
+        nodes::{INPUT_PORT, OUTPUT_PORT, input_column::{COLUMN_PARAM, DATA_TYPE_PARAM}}
     };
 
-    /// A design reading `x` and `y` to predict the enum `label`, with `schema` swapped in if given.
-    fn design(schema: Option<DesignSchema>) -> anyhow::Result<String> {
-        let entry = |name: &str, data_type| SchemaEntry { name: name.into(), data_type };
-        let mut designer = ModelDesigner::new()
-            .add_layer(InputSchema::new())?
-            .add_layer(Weights::random(2, 1e-2))?
-            .add_layer(OutputSchema::new())?;
-        designer.set_schema(schema.unwrap_or_else(|| DesignSchema {
-            inputs: vec![entry("x", DataType::Decimal), entry("y", DataType::Decimal)],
-            outputs: vec![entry("label", DataType::Enum)]
-        }));
-        designer.serialize()
+    use crate::editor::write_design;
+
+    /// A design joining the input columns `inputs`, decimals, into a weights node, which predicts
+    /// the enum `label` if `with_output` is set.
+    fn design(inputs: &[&str], with_output: bool) -> anyhow::Result<String> {
+        let mut designer = GraphDesigner::new();
+        let weights = designer.add_node("Weights")?;
+        designer.set_param(weights, "depth", DataStorage::Integer(2))?;
+        designer.set_param(weights, "weight_decay", DataStorage::Decimal(1e-2))?;
+        for column in inputs {
+            let input = designer.add_node("InputColumn")?;
+            designer.set_param(input, COLUMN_PARAM, DataStorage::Enum(column.to_string()))?;
+            designer.connect(input, OUTPUT_PORT, weights, INPUT_PORT)?;
+        }
+        if with_output {
+            let output = designer.add_node("OutputColumn")?;
+            designer.set_param(output, COLUMN_PARAM, DataStorage::Enum("label".into()))?;
+            designer.set_param(output, DATA_TYPE_PARAM, DataStorage::Enum("Enum".into()))?;
+            designer.connect(weights, OUTPUT_PORT, output, INPUT_PORT)?;
+        }
+        write_design(&designer, &Default::default())
+    }
+
+    /// The design reading `x` and `y` to predict `label`.
+    fn full_design() -> anyhow::Result<String> {
+        design(&["x", "y"], true)
     }
 
     /// Csv rows where `label` is `high` when `x` is large and `low` otherwise.
@@ -693,7 +705,7 @@ mod tests {
     fn designs_train_and_test_on_alternate_rows() -> anyhow::Result<()> {
         let mut lines = Vec::new();
 
-        let model = train(&design(None)?, "test.tutordesign", "data.csv", &csv(), &AtomicBool::new(false), |line| lines.push(line))?;
+        let model = train(&full_design()?, "test.tutordesign", "data.csv", &csv(), &AtomicBool::new(false), |line| lines.push(line))?;
 
         assert_eq!((model.train_rows, model.test_rows), (20, 20));
         assert!(model.summary.epochs > 0);
@@ -708,7 +720,7 @@ mod tests {
     fn setting_the_stop_flag_stops_after_the_current_epoch() -> anyhow::Result<()> {
         let mut lines = Vec::new();
 
-        let model = train(&design(None)?, "d", "c", &csv(), &AtomicBool::new(true), |line| lines.push(line))?;
+        let model = train(&full_design()?, "d", "c", &csv(), &AtomicBool::new(true), |line| lines.push(line))?;
 
         assert_eq!(model.summary.epochs, 1);
         assert!(model.summary.stopped);
@@ -732,29 +744,27 @@ mod tests {
 
     #[test]
     fn trained_models_load_back_from_their_bytes() -> anyhow::Result<()> {
-        let model = train(&design(None)?, "test.tutordesign", "data.csv", &csv(), &AtomicBool::new(false), |_| {})?;
+        let model = train(&full_design()?, "test.tutordesign", "data.csv", &csv(), &AtomicBool::new(false), |_| {})?;
 
-        let loaded: tutor_core::model::Model = postcard::from_bytes(&model.bytes)?;
+        let loaded = GraphModel::deserialize(std::str::from_utf8(&model.bytes)?)?;
 
-        assert_eq!(loaded.nodes().len(), 3);
+        assert_eq!(loaded.nodes().len(), 4);
         Ok(())
     }
 
     #[test]
-    fn designs_without_a_full_schema_are_refused() -> anyhow::Result<()> {
-        let entry = |name: &str| SchemaEntry { name: name.into(), data_type: DataType::Decimal };
-        let no_outputs = DesignSchema { inputs: vec![entry("x")], outputs: Vec::new() };
-        let unnamed = DesignSchema { inputs: vec![entry(" ")], outputs: vec![entry("label")] };
+    fn designs_without_named_inputs_and_outputs_are_refused() -> anyhow::Result<()> {
+        let refused = |design: String| train(&design, "d", "c", &csv(), &AtomicBool::new(false), |_| {}).is_err();
 
-        assert!(train(&design(Some(DesignSchema::default()))?, "d", "c", &csv(), &AtomicBool::new(false), |_| {}).is_err());
-        assert!(train(&design(Some(no_outputs))?, "d", "c", &csv(), &AtomicBool::new(false), |_| {}).is_err());
-        assert!(train(&design(Some(unnamed))?, "d", "c", &csv(), &AtomicBool::new(false), |_| {}).is_err());
+        assert!(refused(design(&[], true)?));
+        assert!(refused(design(&["x"], false)?));
+        assert!(refused(design(&[" "], true)?));
         Ok(())
     }
 
     #[test]
     fn csvs_missing_schema_columns_are_refused() -> anyhow::Result<()> {
-        assert!(train(&design(None)?, "d", "c", "x,label\n1,low\n2,high\n", &AtomicBool::new(false), |_| {}).is_err());
+        assert!(train(&full_design()?, "d", "c", "x,label\n1,low\n2,high\n", &AtomicBool::new(false), |_| {}).is_err());
         Ok(())
     }
 
@@ -773,10 +783,10 @@ mod tests {
 
     #[test]
     fn models_are_offered_to_be_saved_by_design_and_number() -> anyhow::Result<()> {
-        let mut model = train(&design(None)?, "iris.tutordesign", "data.csv", &csv(), &AtomicBool::new(false), |_| {})?;
+        let mut model = train(&full_design()?, "iris.tutordesign", "data.csv", &csv(), &AtomicBool::new(false), |_| {})?;
         model.number = 2;
 
-        assert_eq!(model_file_name(&model), "iris-2.tutor");
+        assert_eq!(model_file_name(&model), "iris-2.tutorgraph");
         assert!(history_label(&model).starts_with("#2  data.csv  "));
         assert_eq!(result_lines(&model).len(), 9);
         Ok(())

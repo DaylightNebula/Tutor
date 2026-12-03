@@ -6,14 +6,14 @@ use std::sync::atomic::AtomicBool;
 use anyhow::Context;
 use serde_json::{Value, json};
 use tutor_core::{
-    data::DataSheet,
+    data::{DataSheet, DataStorage},
     designer::ModelDesigner,
     graph::model::GraphModel,
     layers::{input_schema::InputSchema, output_schema::OutputSchema, weights::Weights, zero_neg::ZeroNegative},
     model::{ColumnScore, Model}
 };
 
-use crate::{data_set::DataSet, training::train_until_stop_improvement};
+use crate::data_set::DataSet;
 
 /// The layer design each data set used in the `iris` crate, copied unchanged.
 fn layer_design(data_set: DataSet, num_outputs: usize) -> anyhow::Result<ModelDesigner> {
@@ -57,7 +57,8 @@ async fn both_models(data_set: DataSet) -> anyhow::Result<(DataSheet, DataSheet,
 }
 
 /// The graph model with every `Weights` node's weights replaced by the layer model's, matched up
-/// in run order.  Both models are chains, so their weights come in the same order.
+/// in run order.  Both models are chains, except the graph gives each output column its own
+/// scores `Weights` node, so the layer model's last weights are split between them by column.
 fn copy_weights(layers: &Model, graph: &GraphModel) -> anyhow::Result<GraphModel> {
     // every weights layer of the layer model, saved without its typetag name
     let mut layer_weights = Vec::new();
@@ -76,17 +77,65 @@ fn copy_weights(layers: &Model, graph: &GraphModel) -> anyhow::Result<GraphModel
         .iter()
         .filter(|id| *graph.nodes()[*id].node_type() == "Weights")
         .collect::<Vec<_>>();
+    let scores = layer_weights
+        .pop()
+        .context("the layer model has no weights layers")?;
     anyhow::ensure!(
-        layer_weights.len() == graph_weights.len(),
-        "the layer model has {} weights layers but the graph has {}", layer_weights.len(), graph_weights.len()
+        graph_weights.len() > layer_weights.len(),
+        "the layer model has {} hidden weights layers but the graph has {} weights nodes",
+        layer_weights.len(), graph_weights.len()
     );
+    let (graph_hidden, graph_scores) = graph_weights.split_at(layer_weights.len());
+
+    // the last layer's columns, split in order between the graph's scores nodes
+    let mut offset = 0;
+    for id in graph_scores {
+        let DataStorage::Integer(depth) = graph.nodes()[*id].params()["depth"] else {
+            anyhow::bail!("{} has no integer depth", graph.describe(id));
+        };
+        let depth = usize::try_from(depth)?;
+        layer_weights.push(weight_columns(&scores, offset, depth)?);
+        offset += depth;
+    }
 
     // a weights node is saved as its weights layer under `layer`
     let mut saved = serde_json::from_str::<Value>(&graph.serialize()?)?;
-    for (id, weights) in graph_weights.into_iter().zip(layer_weights) {
+    for (id, weights) in graph_hidden.iter().chain(graph_scores).zip(layer_weights) {
         saved["nodes"][id.to_string()]["node"] = json!({ "type": "Weights", "layer": weights });
     }
     GraphModel::deserialize(&saved.to_string())
+}
+
+/// The saved weights layer `weights` cut down to its outputs `offset .. offset + depth`.  Its
+/// weights are saved row major as `width` × total depth, with one bias per output.
+fn weight_columns(weights: &Value, offset: usize, depth: usize) -> anyhow::Result<Value> {
+    let numbers = |value: &Value| -> anyhow::Result<Vec<f64>> {
+        value["data"]
+            .as_array()
+            .context("saved arrays have a data list")?
+            .iter()
+            .map(|number| number
+                .as_f64()
+                .context("saved arrays hold numbers"))
+            .collect()
+    };
+    let contents = &weights["contents"];
+    let total = weights["depth"]
+        .as_u64()
+        .context("saved weights have a depth")? as usize;
+    let all_weights = numbers(&contents["weights"])?;
+    let width = all_weights.len() / total;
+
+    let kept = (0 .. width)
+        .flat_map(|row| all_weights[row * total + offset .. row * total + offset + depth].to_vec())
+        .collect::<Vec<_>>();
+    let biases = numbers(&contents["biases"])?[offset .. offset + depth].to_vec();
+
+    let mut cut = weights.clone();
+    cut["depth"] = depth.into();
+    cut["contents"]["weights"] = json!({ "v": 1, "dim": [width, depth], "data": kept });
+    cut["contents"]["biases"] = json!({ "v": 1, "dim": [depth], "data": biases });
+    Ok(cut)
 }
 
 /// Checks two sets of scores match column by column: accuracies within `accuracy_tolerance` and
@@ -135,7 +184,7 @@ async fn same_weights_predict_the_same(data_set: DataSet) -> anyhow::Result<()> 
     layers.train(&train, 0.05, 32)?;
     let graph = copy_weights(&layers, &graph)?;
 
-    assert_eq!(layers.evaluate(&test)?.columns(), &graph.evaluate(&test)?);
+    assert_eq!(layers.evaluate(&test)?, graph.evaluate(&test)?);
     for row in test.iter() {
         assert_eq!(layers.predict(row)?, graph.predict(row)?);
     }
@@ -163,7 +212,7 @@ async fn same_start_trains_the_same(data_set: DataSet, epochs: u32) -> anyhow::R
         );
     }
 
-    assert_scores_close(layers.evaluate(&test)?.columns(), &graph.evaluate(&test)?, 0.01, 1e-2);
+    assert_scores_close(layers.evaluate(&test)?.columns(), graph.evaluate(&test)?.columns(), 0.01, 1e-2);
     Ok(())
 }
 
@@ -173,12 +222,12 @@ async fn trained_to_a_plateau_score_alike(data_set: DataSet, accuracy_tolerance:
     let (train, test, mut layers, mut graph) = both_models(data_set).await?;
 
     layers.train_with_progress(&train, 0.05, 32, 1e-4, 50, 0, &AtomicBool::new(false), |_| {})?;
-    train_until_stop_improvement(&mut graph, &train, 0.05, 32, 1e-4, 50, 0)?;
+    graph.train_with_progress(&train, 0.05, 32, 1e-4, 50, 0, &AtomicBool::new(false), |_| {})?;
 
     let layer_scores = layers.evaluate(&test)?;
     let graph_scores = graph.evaluate(&test)?;
-    println!("{data_set:?}: layers {layer_scores}, graph {}", crate::training::format_scores(&graph_scores));
-    assert_scores_close(layer_scores.columns(), &graph_scores, accuracy_tolerance, 0.25);
+    println!("{data_set:?}: layers {layer_scores}, graph {graph_scores}");
+    assert_scores_close(layer_scores.columns(), graph_scores.columns(), accuracy_tolerance, 0.25);
     Ok(())
 }
 

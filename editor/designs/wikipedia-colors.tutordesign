@@ -1,0 +1,206 @@
+{
+  "format": "tutor-graph-designer",
+  "next_rank": 11,
+  "nodes": {
+    "0211f28f-b3c3-42c6-9253-1edef85f2534": {
+      "inputs": {
+        "input": [
+          {
+            "node": "b41eadb5-c859-462f-89aa-d3171a71af94",
+            "port": "output"
+          }
+        ]
+      },
+      "node_type": "Weights",
+      "params": {
+        "depth": {
+          "Integer": 64
+        },
+        "weight_decay": {
+          "Decimal": 0.00009999999747378752
+        }
+      },
+      "rank": 3
+    },
+    "0d67c1bc-071a-4985-a289-250a5a395618": {
+      "inputs": {
+        "input": [
+          {
+            "node": "722a561a-bff1-4906-bd6c-725f1ac55b5d",
+            "port": "output"
+          }
+        ]
+      },
+      "node_type": "OutputColumn",
+      "params": {
+        "column": {
+          "Enum": "lightness_hsl"
+        },
+        "data_type": {
+          "Enum": "Integer"
+        }
+      },
+      "rank": 8
+    },
+    "190356d8-29e6-4852-bd4d-403fa560074d": {
+      "inputs": {
+        "input": [
+          {
+            "node": "86cdc92a-cb9b-47ea-84a2-16fe552d37e2",
+            "port": "output"
+          }
+        ]
+      },
+      "node_type": "OutputColumn",
+      "params": {
+        "column": {
+          "Enum": "hue"
+        },
+        "data_type": {
+          "Enum": "Integer"
+        }
+      },
+      "rank": 6
+    },
+    "722a561a-bff1-4906-bd6c-725f1ac55b5d": {
+      "inputs": {
+        "input": [
+          {
+            "node": "ab11114b-9924-4673-8e4e-da93267a3766",
+            "port": "output"
+          }
+        ]
+      },
+      "node_type": "Weights",
+      "params": {
+        "depth": {
+          "Integer": 1
+        },
+        "weight_decay": {
+          "Decimal": 0.00009999999747378752
+        }
+      },
+      "rank": 7
+    },
+    "86cdc92a-cb9b-47ea-84a2-16fe552d37e2": {
+      "inputs": {
+        "input": [
+          {
+            "node": "ab11114b-9924-4673-8e4e-da93267a3766",
+            "port": "output"
+          }
+        ]
+      },
+      "node_type": "Weights",
+      "params": {
+        "depth": {
+          "Integer": 1
+        },
+        "weight_decay": {
+          "Decimal": 0.00009999999747378752
+        }
+      },
+      "rank": 5
+    },
+    "990949aa-1551-4909-9aef-be10782669ed": {
+      "inputs": {
+        "input": [
+          {
+            "node": "bf823548-5a40-4453-98bf-366ea731339c",
+            "port": "output"
+          }
+        ]
+      },
+      "node_type": "OutputColumn",
+      "params": {
+        "column": {
+          "Enum": "saturation_hsl"
+        },
+        "data_type": {
+          "Enum": "Integer"
+        }
+      },
+      "rank": 10
+    },
+    "ab11114b-9924-4673-8e4e-da93267a3766": {
+      "inputs": {
+        "input": [
+          {
+            "node": "0211f28f-b3c3-42c6-9253-1edef85f2534",
+            "port": "output"
+          }
+        ]
+      },
+      "node_type": "ZeroNegative",
+      "params": {},
+      "rank": 4
+    },
+    "b41eadb5-c859-462f-89aa-d3171a71af94": {
+      "inputs": {
+        "input": [
+          {
+            "node": "b5f512a0-3b47-4f63-888d-183dbd7ae0bd",
+            "port": "output"
+          }
+        ]
+      },
+      "node_type": "ZeroNegative",
+      "params": {},
+      "rank": 2
+    },
+    "b5f512a0-3b47-4f63-888d-183dbd7ae0bd": {
+      "inputs": {
+        "input": [
+          {
+            "node": "e0274331-00e1-4dc7-aefc-c8f17a5e241c",
+            "port": "output"
+          }
+        ]
+      },
+      "node_type": "Weights",
+      "params": {
+        "depth": {
+          "Integer": 64
+        },
+        "weight_decay": {
+          "Decimal": 0.00009999999747378752
+        }
+      },
+      "rank": 1
+    },
+    "bf823548-5a40-4453-98bf-366ea731339c": {
+      "inputs": {
+        "input": [
+          {
+            "node": "ab11114b-9924-4673-8e4e-da93267a3766",
+            "port": "output"
+          }
+        ]
+      },
+      "node_type": "Weights",
+      "params": {
+        "depth": {
+          "Integer": 1
+        },
+        "weight_decay": {
+          "Decimal": 0.00009999999747378752
+        }
+      },
+      "rank": 9
+    },
+    "e0274331-00e1-4dc7-aefc-c8f17a5e241c": {
+      "inputs": {},
+      "node_type": "InputColumn",
+      "params": {
+        "column": {
+          "Enum": "hex"
+        },
+        "data_type": {
+          "Enum": "ColorHex"
+        }
+      },
+      "rank": 0
+    }
+  },
+  "version": 2
+}

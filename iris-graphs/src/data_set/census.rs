@@ -53,10 +53,9 @@ fn drop_missing(sheet: DataSheet) -> DataSheet {
 }
 
 /// Builds an untrained graph with a single 64 wide ReLU hidden layer.
-pub(crate) fn design_model(num_outputs: usize) -> anyhow::Result<GraphDesigner> {
-    Chain::start()?
-        .weights("hidden", 64, 3e-3)?
-        .relu("hidden relu")?
-        .weights("scores", num_outputs, 3e-3)?
-        .finish()
+pub(crate) fn design_model(chain: Chain) -> anyhow::Result<GraphDesigner> {
+    chain
+        .weights(64, 3e-3)?
+        .relu()?
+        .finish(3e-3)
 }

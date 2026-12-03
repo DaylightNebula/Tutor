@@ -58,10 +58,9 @@ pub(crate) async fn load_data() -> anyhow::Result<(DataSheet, DataSheet)> {
 }
 
 /// Builds an untrained graph with a single 32 wide ReLU hidden layer.
-pub(crate) fn design_model(num_outputs: usize) -> anyhow::Result<GraphDesigner> {
-    Chain::start()?
-        .weights("hidden", 32, 1e-2)?
-        .relu("hidden relu")?
-        .weights("scores", num_outputs, 1e-2)?
-        .finish()
+pub(crate) fn design_model(chain: Chain) -> anyhow::Result<GraphDesigner> {
+    chain
+        .weights(32, 1e-2)?
+        .relu()?
+        .finish(1e-2)
 }

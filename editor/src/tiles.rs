@@ -1,143 +1,211 @@
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::{Arc, atomic::{AtomicU64, Ordering}}};
 
 use deltos::theme::Theme;
-use deltos_node_graphs::{editor::property_field, tiles::{IOButton, NodeGraphTile, Wire, WireRules, Wires}};
+use deltos_node_graphs::{editor::{property_choice, property_field}, tiles::{IOButton, NodeGraphTile, Wire, WireRules, Wires}};
 use gearbox::{anyhow::{self, Context}, glam::{Vec2, Vec4}, ui::{Node, SDFFont, UiBundle, px}};
-use serde_json::Value;
-use tutor_core::layers::Layer;
+use tutor_core::{
+    data::DataStorage,
+    nodes::{Params, PortSizes, input_column::{COLUMN_PARAM, DATA_TYPES, DATA_TYPE_PARAM, parse_data_type}, registry::NodeType}
+};
 use uuid::Uuid;
 
-pub const OUTPUT: Uuid = Uuid::from_u128(1);
-pub const INPUT_SLOTS: usize = 1;
-pub const INPUT_LAYER: &str = "InputSchema";
-pub const OUTPUT_LAYER: &str = "OutputSchema";
-pub const SLOT_ID_OFFSET: u128 = 0x100;
+/// Stable ID of the node type that reads a data sheet column.
+pub const INPUT_NODE: &str = "InputColumn";
 
-/// The ID of the input slot at `index`.  Slots are joined in index order to make the layer's
-/// input, so the order the wires feed a node is kept.
-pub fn input_slot(index: usize) -> Uuid {
-    Uuid::from_u128(SLOT_ID_OFFSET + index as u128)
+/// Stable ID of the node type that predicts a data sheet column.
+pub const OUTPUT_NODE: &str = "OutputColumn";
+
+/// Marks the IDs of input port buttons, kept in the high half of the ID.
+const INPUT_PORT_TAG: u64 = 1;
+
+/// Marks the IDs of output port buttons, kept in the high half of the ID.
+const OUTPUT_PORT_TAG: u64 = 2;
+
+/// Counts connections across every graph, so the sources of an input port can be put back in
+/// the order they were connected, which is the order a model joins them in.
+static NEXT_WIRE: AtomicU64 = AtomicU64::new(0);
+
+/// Which side of a tile a port is on.
+///
+/// Variants:
+/// * Input: A port data flows into, on the tile's left.
+/// * Output: A port data flows out of, on the tile's right.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Input,
+    Output
 }
 
-/// The index of the input slot with `id`, or `None` if `id` isn't an input slot.
-pub fn slot_index(id: Uuid) -> Option<usize> {
-    id
-        .as_u128()
-        .checked_sub(SLOT_ID_OFFSET)
-        .and_then(|index| usize::try_from(index).ok())
+/// The button ID of the port named `name` on `side`.  Worked out from the name alone, so it is
+/// the same every time the ports are listed, whatever other ports the node has.
+pub fn port_id(side: Side, name: &str) -> Uuid {
+    // FNV-1a, which unlike the std hasher is the same on every run and platform
+    let hash = name
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3));
+    let tag = match side {
+        Side::Input => INPUT_PORT_TAG,
+        Side::Output => OUTPUT_PORT_TAG
+    };
+    Uuid::from_u64_pair(tag, hash)
 }
 
-/// The typetag name a layer is saved under, such as `Weights`.
-///
-/// # Parameters
-/// * layer: The layer to name.
-///
-/// # Errors
-/// * The layer can't be written as json, or is written without a `type`.
-pub fn layer_name(layer: &dyn Layer) -> anyhow::Result<String> {
-    let value = serde_json::to_value(layer)?;
-    value
-        .get("type")
-        .and_then(Value::as_str)
-        .map(String::from)
-        .context("layer was saved without a type")
+/// Whether `id` is the button of a port on `side`.
+fn is_side(id: Uuid, side: Side) -> bool {
+    let tag = match side {
+        Side::Input => INPUT_PORT_TAG,
+        Side::Output => OUTPUT_PORT_TAG
+    };
+    id.as_u64_pair().0 == tag
 }
 
-/// Copies a layer by writing it as json and reading it back, since layers can't be cloned.
-/// Anything a layer doesn't save, such as running training totals, isn't copied.
+/// A wire out of one of a tile's output ports.
 ///
-/// # Parameters
-/// * layer: The layer to copy.
-///
-/// # Errors
-/// * The layer can't be written as json or read back.
-pub fn copy_layer(layer: &dyn Layer) -> anyhow::Result<Box<dyn Layer>> {
-    let value = serde_json::to_value(layer)?;
-    Ok(serde_json::from_value(value)?)
+/// Fields:
+/// * output: Name of the output port the wire leaves from.
+/// * wire: The input port the wire ends at.
+/// * order: When the wire was connected, lower first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortWire {
+    pub output: &'static str,
+    pub wire: Wire,
+    pub order: u64
 }
 
-/// A tile drawing one node of a model design: its layer, the input slots its inputs are joined
-/// from, and the wires out of its output.  Output schema tiles end the model, so they have no
-/// output.
+/// A tile drawing one node of a graph design: its registered node type, params, and the wires
+/// out of its output ports.
 ///
 /// Fields:
 /// * tile_id: ID of the tile, which is the ID of its node in the design.
-/// * name: The layer's typetag name, shown as the tile's title.
-/// * layer: The layer the node runs.
+/// * node_type: The node's registered type, which lists its params and ports.
+/// * params: Params changed from their defaults, keyed by param name.
 /// * position: Where the tile is drawn, in logical pixels from the graph's top left.
-/// * slots: Number of input slots shown.
-/// * wires: The wires out of the output, each to an input slot of the node it feeds.
+/// * wires: The wires out of the tile's output ports.
 #[derive(Debug)]
-pub struct LayerTile {
+pub struct NodeTile {
     tile_id: Uuid,
-    name: String,
-    layer: Box<dyn Layer>,
+    node_type: &'static NodeType,
+    params: BTreeMap<String, DataStorage>,
     position: Vec2,
-    slots: usize,
-    wires: Vec<Wire>
+    wires: Vec<PortWire>
 }
 
-impl LayerTile {
-    /// Creates an unconnected tile for a node.
-    ///
-    /// Input layers get only as many slots as `inputs`, every other layer gets at least
-    /// `INPUT_SLOTS`.
-    ///
-    /// # Parameters
-    /// * tile_id: ID of the node the tile draws.
-    /// * layer: The layer the node runs.
-    /// * position: Where the tile is drawn, in logical pixels from the graph's top left.
-    /// * inputs: Number of nodes the node already reads from.
+impl NodeTile {
+    /// Creates an unconnected tile for a node of `node_type`, with the given changed params.
     ///
     /// # Errors
-    /// * The layer's name can't be found, see `layer_name`.
-    pub fn new(tile_id: Uuid, layer: Box<dyn Layer>, position: Vec2, inputs: usize) -> anyhow::Result<Self> {
-        let name = layer_name(&*layer)?;
-        let slots = if name == INPUT_LAYER { inputs } else { inputs.max(INPUT_SLOTS) };
-        Ok(Self { tile_id, name, layer, position, slots, wires: Vec::new() })
+    /// * `node_type` takes no param named in `params`.
+    pub fn new(
+        tile_id: Uuid,
+        node_type: &'static NodeType,
+        params: BTreeMap<String, DataStorage>,
+        position: Vec2
+    ) -> anyhow::Result<Self> {
+        let available = (node_type.available_params)();
+        if let Some(name) = params.keys().find(|name| !available.contains_key(name.as_str())) {
+            anyhow::bail!("{} nodes have no param {name}", node_type.display_name);
+        }
+        Ok(Self { tile_id, node_type, params, position, wires: Vec::new() })
     }
 
-    /// The layer the tile's node runs.
-    pub fn layer(&self) -> &dyn Layer { &*self.layer }
+    /// The node's registered type.
+    pub fn node_type(&self) -> &'static NodeType { self.node_type }
 
-    /// The wires out of the tile's output.
-    pub fn wires(&self) -> &[Wire] { &self.wires }
+    /// Params changed from their defaults, keyed by param name.
+    pub fn params(&self) -> &BTreeMap<String, DataStorage> { &self.params }
 
-    /// The settings of the layer that can be typed in: every number, string, and true or false
-    /// value at the top of its saved json, keyed by field name.
-    fn editable_fields(&self) -> anyhow::Result<serde_json::Map<String, Value>> {
-        let Value::Object(fields) = serde_json::to_value(&*self.layer)? else {
-            anyhow::bail!("{} wasn't saved as an object", self.name);
-        };
-        Ok(fields
+    /// The wires out of the tile's output ports.
+    pub fn wires(&self) -> &[PortWire] { &self.wires }
+
+    /// Every param, its changed value or else its default, keyed by the node type's own names.
+    fn all_params(&self) -> Params {
+        (self.node_type.available_params)()
             .into_iter()
-            .filter(|(name, value)| name != "type" && (value.is_number() || value.is_string() || value.is_boolean()))
-            .collect())
-    }
-
-    /// The layer's editable settings as (name, value) text pairs, in name order.  A layer that
-    /// can't be written has none, so its tile still draws.
-    fn property_values(&self) -> Vec<(String, String)> {
-        let Ok(fields) = self.editable_fields() else { return Vec::new() };
-        fields
-            .into_iter()
-            .map(|(name, value)| match value {
-                Value::String(text) => (name, text),
-                other => (name, other.to_string())
+            .map(|(name, param)| {
+                let value = self.params
+                    .get(name)
+                    .unwrap_or(param.default_data())
+                    .clone();
+                (name, value)
             })
             .collect()
     }
+
+    /// Every input port as its name and display name, sorted by name.  A node whose ports can't
+    /// be listed from its params has none, so its tile still draws.
+    pub fn input_ports(&self) -> Vec<(&'static str, String)> {
+        let Ok(inputs) = (self.node_type.inputs)(&self.all_params()) else { return Vec::new() };
+        let mut ports = inputs
+            .into_iter()
+            .map(|(name, input)| (name, input.display_name().clone()))
+            .collect::<Vec<_>>();
+        ports.sort();
+        ports
+    }
+
+    /// Every output port as its name and display name, sorted by name.  Widths aren't known until
+    /// the graph is built, so the ports are listed as if every input port were empty.
+    pub fn output_ports(&self) -> Vec<(&'static str, String)> {
+        let params = self.all_params();
+        let Ok(inputs) = (self.node_type.inputs)(&params) else { return Vec::new() };
+        let sizes = inputs
+            .into_keys()
+            .map(|name| (name, 0))
+            .collect::<PortSizes>();
+        let Ok(outputs) = (self.node_type.outputs)(&params, &sizes) else { return Vec::new() };
+        let mut ports = outputs
+            .into_iter()
+            .map(|(name, output)| (name, output.display_name().clone()))
+            .collect::<Vec<_>>();
+        ports.sort();
+        ports
+    }
+
+    /// The name of this tile's port on `side` whose button is `id`, if it has one.
+    pub fn port_name(&self, side: Side, id: Uuid) -> Option<&'static str> {
+        let ports = match side {
+            Side::Input => self.input_ports(),
+            Side::Output => self.output_ports()
+        };
+        ports
+            .into_iter()
+            .map(|(name, _)| name)
+            .find(|name| port_id(side, name) == id)
+    }
+
+    /// Every param's display name, param name, and value as text, in display name order.
+    fn param_values(&self) -> Vec<(String, &'static str, String)> {
+        let available = (self.node_type.available_params)();
+        let mut values = self
+            .all_params()
+            .into_iter()
+            .filter_map(|(name, value)| {
+                let display_name = available.get(name)?.display_name().clone();
+                Some((display_name, name, value_text(&value)))
+            })
+            .collect::<Vec<_>>();
+        values.sort();
+        values
+    }
 }
 
-impl NodeGraphTile for LayerTile {
+impl NodeGraphTile for NodeTile {
     fn tile_id(&self) -> Uuid { self.tile_id }
-    fn title(&self) -> String { self.name.clone() }
+
+    /// The node type's display name, followed by the column of a column node once it is set.
+    fn title(&self) -> String {
+        match self.params.get(COLUMN_PARAM) {
+            Some(DataStorage::Enum(column)) if !column.is_empty() => format!("{}: {column}", self.node_type.display_name),
+            _ => self.node_type.display_name.to_string()
+        }
+    }
+
     fn position(&self) -> Vec2 { self.position }
 
     fn color(&self, theme: &Theme) -> Vec4 {
-        match self.name.as_str() {
-            INPUT_LAYER => theme.blue,
-            OUTPUT_LAYER => theme.green,
+        match self.node_type.name {
+            INPUT_NODE => theme.blue,
+            OUTPUT_NODE => theme.green,
             _ => theme.orange
         }
     }
@@ -147,210 +215,264 @@ impl NodeGraphTile for LayerTile {
     }
 
     fn connect(&mut self, output_button_id: Uuid, input_tile_id: Uuid, input_button_id: Uuid) -> anyhow::Result<()> {
-        anyhow::ensure!(self.name != OUTPUT_LAYER, "{OUTPUT_LAYER} ends the model, so nothing can read from it");
-        anyhow::ensure!(output_button_id == OUTPUT, "No output with ID {output_button_id}");
-        anyhow::ensure!(input_tile_id != self.tile_id, "A layer can't read from itself");
-        anyhow::ensure!(slot_index(input_button_id).is_some(), "No input slot with ID {input_button_id}");
-        self.wires.push(Wire::new(input_tile_id, input_button_id));
+        let output = self
+            .port_name(Side::Output, output_button_id)
+            .with_context(|| format!("{} has no output with ID {output_button_id}", self.title()))?;
+        anyhow::ensure!(input_tile_id != self.tile_id, "A node can't read from itself");
+        anyhow::ensure!(is_side(input_button_id, Side::Input), "{input_button_id} isn't an input port");
+
+        let order = NEXT_WIRE.fetch_add(1, Ordering::Relaxed);
+        self.wires.push(PortWire { output, wire: Wire::new(input_tile_id, input_button_id), order });
         Ok(())
     }
 
     fn disconnect(&mut self, output_button_id: Uuid, input_tile_id: Uuid, input_button_id: Uuid) -> anyhow::Result<()> {
-        anyhow::ensure!(output_button_id == OUTPUT, "No output with ID {output_button_id}");
         let wire = Wire::new(input_tile_id, input_button_id);
         let index = self.wires
             .iter()
-            .position(|existing| *existing == wire)
-            .with_context(|| format!("{} isn't connected to input {input_button_id}", self.name))?;
+            .position(|existing| port_id(Side::Output, existing.output) == output_button_id && existing.wire == wire)
+            .with_context(|| format!("{} isn't connected to input {input_button_id}", self.title()))?;
         self.wires.remove(index);
         Ok(())
     }
 
+    /// Keeps the anchors on the wire, so they are drawn and saved with it.
+    fn set_anchors(&mut self, output_button_id: Uuid, input_tile_id: Uuid, input_button_id: Uuid, anchors: Vec<Vec2>) -> anyhow::Result<()> {
+        let wire = Wire::new(input_tile_id, input_button_id);
+        let title = self.title();
+        self.wires
+            .iter_mut()
+            .find(|existing| port_id(Side::Output, existing.output) == output_button_id && existing.wire == wire)
+            .with_context(|| format!("{title} isn't connected to input {input_button_id}"))?
+            .wire
+            .set_anchors(anchors);
+        Ok(())
+    }
+
+    /// Every input port, each taking any number of wires that are joined in connection order.
     fn inputs(&self, theme: &Theme) -> Vec<IOButton> {
-        // a lone slot is just "In", several are numbered in the order they're joined
-        let label = |index: usize| match self.slots {
-            1 => "In".to_string(),
-            _ => format!("In {}", index + 1)
-        };
-        (0..self.slots)
-            .map(|index| IOButton::new(input_slot(index), label(index), theme.blue, WireRules::Single))
+        self.input_ports()
+            .into_iter()
+            .map(|(name, display_name)| IOButton::new(port_id(Side::Input, name), display_name, theme.blue, WireRules::Multi))
             .collect()
     }
 
     fn outputs(&self, theme: &Theme) -> Vec<(IOButton, Wires)> {
-        if self.name == OUTPUT_LAYER { return Vec::new() }
-        vec![(IOButton::new(OUTPUT, "Out", theme.purple, WireRules::Multi), Wires::new(self.wires.clone()))]
+        self.output_ports()
+            .into_iter()
+            .map(|(name, display_name)| {
+                let wires = self.wires
+                    .iter()
+                    .filter(|wire| wire.output == name)
+                    .map(|wire| wire.wire.clone())
+                    .collect();
+                (IOButton::new(port_id(Side::Output, name), display_name, theme.purple, WireRules::Multi), Wires::new(wires))
+            })
+            .collect()
     }
 
+    /// Every param by its display name, or nothing for a node type without params.  A column's
+    /// data type is chosen from a list, every other param is typed in.
     fn body(&self, theme: &Theme, font: &Arc<SDFFont>) -> Option<UiBundle> {
+        let data_types = DATA_TYPES.map(|(_, name)| name.to_string());
         let fields = self
-            .property_values()
+            .param_values()
             .into_iter()
-            .map(|(name, value)| property_field(theme, font, self.tile_id, &name, &value))
+            .map(|(display_name, name, value)| match name {
+                DATA_TYPE_PARAM => property_choice(theme, font, self.tile_id, &display_name, &value, &data_types),
+                _ => property_field(theme, font, self.tile_id, &display_name, &value)
+            })
             .collect::<Vec<_>>();
         if fields.is_empty() { return None }
         Some(UiBundle::new(Node::column().gap(px(6.0))).children(fields))
     }
 
+    /// Sets the param whose display name is `name`, read as the same kind of value as its
+    /// default.
     fn set_property(&mut self, name: &str, value: &str) -> anyhow::Result<()> {
-        // read the text as the same kind of value the field holds
-        let current = self
-            .editable_fields()?
-            .remove(name)
-            .with_context(|| format!("{} has no property {name}", self.name))?;
-        let parsed = match current {
-            Value::String(_) => Value::String(value.into()),
-            Value::Bool(_) => Value::Bool(value
-                .trim()
+        let (param, default) = (self.node_type.available_params)()
+            .into_iter()
+            .find(|(_, param)| param.display_name() == name)
+            .map(|(param, available)| (param, available.default_data().clone()))
+            .with_context(|| format!("{} has no property {name}", self.title()))?;
+        let text = value.trim();
+        let parsed = match default {
+            DataStorage::Integer(_) => DataStorage::Integer(text
                 .parse()
-                .with_context(|| format!("{name} must be true or false"))?),
-            _ => {
-                let number: Value = serde_json::from_str(value.trim())
-                    .with_context(|| format!("{name} must be a number"))?;
-                anyhow::ensure!(number.is_number(), "{name} must be a number");
-                number
+                .with_context(|| format!("{name} must be a whole number"))?),
+            DataStorage::Decimal(_) => DataStorage::Decimal(text
+                .parse()
+                .with_context(|| format!("{name} must be a number"))?),
+            DataStorage::Enum(_) if param == DATA_TYPE_PARAM => {
+                parse_data_type(text)?;
+                DataStorage::Enum(text.to_string())
             }
+            DataStorage::Enum(_) => DataStorage::Enum(text.to_string()),
+            DataStorage::ColorHex { .. } => anyhow::bail!("{name} can't be edited as text")
         };
-
-        // rebuild the layer with the new value, which checks the value fits the field
-        let mut saved = serde_json::to_value(&*self.layer)?;
-        let Some(fields) = saved.as_object_mut() else {
-            anyhow::bail!("{} wasn't saved as an object", self.name);
-        };
-        fields.insert(name.into(), parsed);
-        self.layer = serde_json::from_value(saved)
-            .with_context(|| format!("{value} isn't a valid {name}"))?;
+        self.params.insert(param.to_string(), parsed);
         Ok(())
+    }
+}
+
+/// A param's value as the text its property field shows.
+fn value_text(value: &DataStorage) -> String {
+    match value {
+        DataStorage::Decimal(number) => number.to_string(),
+        DataStorage::Integer(number) => number.to_string(),
+        DataStorage::Enum(text) => text.clone(),
+        DataStorage::ColorHex { r, g, b, a } => format!("{r}, {g}, {b}, {a}")
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tutor_core::layers::{input_schema::InputSchema, output_schema::OutputSchema, weights::Weights, zero_neg::ZeroNegative};
 
-    /// A weights tile with 2 outputs and no weight decay.
-    fn weights_tile() -> anyhow::Result<LayerTile> {
-        LayerTile::new(Uuid::new_v4(), Box::new(Weights::random(2, 0.0)), Vec2::ZERO, 0)
+    use tutor_core::nodes::{INPUT_PORT, OUTPUT_PORT, registry::node_type};
+
+    /// A tile of the node type registered as `name`.
+    fn tile(name: &str) -> anyhow::Result<NodeTile> {
+        NodeTile::new(Uuid::new_v4(), node_type(name)?, BTreeMap::new(), Vec2::ZERO)
     }
 
     /// The value shown for the property `name` of `tile`.
-    fn property(tile: &LayerTile, name: &str) -> Option<String> {
+    fn property(tile: &NodeTile, name: &str) -> Option<String> {
         tile
-            .property_values()
+            .param_values()
             .into_iter()
-            .find(|(property, _)| property == name)
-            .map(|(_, value)| value)
+            .find(|(display_name, _, _)| display_name == name)
+            .map(|(_, _, value)| value)
     }
 
     #[test]
-    fn slot_ids_round_trip_and_skip_the_output() {
-        assert_eq!(slot_index(input_slot(0)), Some(0));
-        assert_eq!(slot_index(input_slot(7)), Some(7));
-        assert_eq!(slot_index(OUTPUT), None);
+    fn port_ids_are_stable_and_tell_sides_apart() {
+        assert_eq!(port_id(Side::Input, "input"), port_id(Side::Input, "input"));
+        assert_ne!(port_id(Side::Input, "input"), port_id(Side::Input, "output"));
+        assert_ne!(port_id(Side::Input, "input"), port_id(Side::Output, "input"));
+        assert!(is_side(port_id(Side::Output, "x"), Side::Output));
+        assert!(!is_side(port_id(Side::Output, "x"), Side::Input));
     }
 
     #[test]
-    fn input_layers_get_no_slots_and_others_get_at_least_the_default() -> anyhow::Result<()> {
+    fn ports_come_from_the_node_type_with_their_display_names() -> anyhow::Result<()> {
         let theme = Theme::default();
-        let input = LayerTile::new(Uuid::new_v4(), Box::new(InputSchema::new()), Vec2::ZERO, 0)?;
-        let wide = LayerTile::new(Uuid::new_v4(), Box::new(Weights::random(1, 0.0)), Vec2::ZERO, 6)?;
-
-        assert_eq!(input.title(), INPUT_LAYER);
-        assert!(input.inputs(&theme).is_empty());
-        assert_eq!(weights_tile()?.inputs(&theme).len(), INPUT_SLOTS);
-        assert_eq!(wide.inputs(&theme).len(), 6);
-        Ok(())
-    }
-
-    #[test]
-    fn single_slots_are_labelled_in_and_several_are_numbered() -> anyhow::Result<()> {
-        let theme = Theme::default();
-        let wide = LayerTile::new(Uuid::new_v4(), Box::new(Weights::random(1, 0.0)), Vec2::ZERO, 2)?;
-
-        let labels = |tile: &LayerTile| tile
-            .inputs(&theme)
+        let names = |buttons: Vec<IOButton>| buttons
             .iter()
-            .map(|input| input.name().clone())
+            .map(|button| button.name().clone())
             .collect::<Vec<_>>();
-        assert_eq!(labels(&weights_tile()?), ["In"]);
-        assert_eq!(labels(&wide), ["In 1", "In 2"]);
+
+        let input = tile(INPUT_NODE)?;
+        let output = tile(OUTPUT_NODE)?;
+        let weights = tile("Weights")?;
+
+        assert!(input.inputs(&theme).is_empty());
+        assert_eq!(names(output.inputs(&theme)), ["Scores"]);
+        assert_eq!(names(weights.inputs(&theme)), ["Input"]);
+        assert_eq!(weights.port_name(Side::Input, port_id(Side::Input, INPUT_PORT)), Some(INPUT_PORT));
+        assert_eq!(weights.port_name(Side::Output, port_id(Side::Output, OUTPUT_PORT)), Some(OUTPUT_PORT));
+        assert_eq!(weights.port_name(Side::Input, port_id(Side::Output, OUTPUT_PORT)), None);
         Ok(())
     }
 
     #[test]
-    fn output_schemas_take_an_input_but_have_no_output() -> anyhow::Result<()> {
-        let theme = Theme::default();
-        let mut output = LayerTile::new(Uuid::new_v4(), Box::new(OutputSchema::new()), Vec2::ZERO, 0)?;
-
-        assert_eq!(output.inputs(&theme).len(), 1);
-        assert!(output.outputs(&theme).is_empty());
-        assert!(output.connect(OUTPUT, Uuid::new_v4(), input_slot(0)).is_err());
-        assert!(output.wires().is_empty());
-        Ok(())
-    }
-
-    #[test]
-    fn scalar_settings_are_properties() -> anyhow::Result<()> {
-        let tile = weights_tile()?;
-
-        let names = tile
-            .property_values()
-            .into_iter()
-            .map(|(name, _)| name)
-            .collect::<Vec<_>>();
-        assert_eq!(names, ["depth", "weight_decay"]);
-        assert_eq!(property(&tile, "depth").as_deref(), Some("2"));
-        Ok(())
-    }
-
-    #[test]
-    fn only_layers_with_settings_get_a_body() -> anyhow::Result<()> {
+    fn only_node_types_with_params_get_a_body() -> anyhow::Result<()> {
         let theme = Theme::default();
         let font = Arc::new(SDFFont::new(include_bytes!("../../../Deltos/core/fonts/BlexMonoNerdFontMono-Regular.ttf"))?);
-        let zero_neg = LayerTile::new(Uuid::new_v4(), Box::new(ZeroNegative), Vec2::ZERO, 0)?;
 
-        assert!(weights_tile()?.body(&theme, &font).is_some());
-        assert!(zero_neg.body(&theme, &font).is_none());
+        assert!(tile("Weights")?.body(&theme, &font).is_some());
+        assert!(tile("ZeroNegative")?.body(&theme, &font).is_none());
         Ok(())
     }
 
     #[test]
-    fn valid_values_change_the_layer() -> anyhow::Result<()> {
-        let mut tile = weights_tile()?;
+    fn params_are_shown_and_set_by_display_name() -> anyhow::Result<()> {
+        let mut tile = tile("Weights")?;
+        assert_eq!(property(&tile, "Depth").as_deref(), Some("1"));
 
-        tile.set_property("depth", " 5 ")?;
-        tile.set_property("weight_decay", "0.25")?;
+        tile.set_property("Depth", " 5 ")?;
+        tile.set_property("Weight Decay", "0.25")?;
 
-        assert_eq!(property(&tile, "depth").as_deref(), Some("5"));
-        assert_eq!(property(&tile, "weight_decay").as_deref(), Some("0.25"));
+        assert_eq!(property(&tile, "Depth").as_deref(), Some("5"));
+        assert_eq!(tile.params().get("weight_decay"), Some(&DataStorage::Decimal(0.25)));
         Ok(())
     }
 
     #[test]
-    fn invalid_values_leave_the_layer_unchanged() -> anyhow::Result<()> {
-        let mut tile = weights_tile()?;
+    fn invalid_values_leave_the_params_unchanged() -> anyhow::Result<()> {
+        let mut tile = tile("Weights")?;
 
-        assert!(tile.set_property("depth", "abc").is_err());
-        assert!(tile.set_property("depth", "1.5").is_err());
-        assert!(tile.set_property("depth", "-1").is_err());
+        assert!(tile.set_property("Depth", "abc").is_err());
+        assert!(tile.set_property("Depth", "1.5").is_err());
         assert!(tile.set_property("missing", "1").is_err());
 
-        assert_eq!(property(&tile, "depth").as_deref(), Some("2"));
+        assert!(tile.params().is_empty());
         Ok(())
     }
 
     #[test]
-    fn wires_only_run_from_the_output_to_input_slots() -> anyhow::Result<()> {
-        let mut tile = weights_tile()?;
-        let other = Uuid::new_v4();
+    fn column_nodes_take_a_column_and_are_titled_by_it() -> anyhow::Result<()> {
+        let mut tile = tile(OUTPUT_NODE)?;
 
-        assert!(tile.connect(input_slot(0), other, input_slot(0)).is_err());
-        assert!(tile.connect(OUTPUT, other, OUTPUT).is_err());
-        assert!(tile.connect(OUTPUT, tile.tile_id(), input_slot(0)).is_err());
-        tile.connect(OUTPUT, other, input_slot(0))?;
+        tile.set_property("Column", "species")?;
+        tile.set_property("Data Type", "Enum")?;
 
-        assert_eq!(tile.wires(), [Wire::new(other, input_slot(0))]);
+        assert_eq!(tile.params().get("column"), Some(&DataStorage::Enum("species".into())));
+        assert_eq!(tile.title(), "Output Column: species");
+        tile.set_property("Column", "")?;
+        assert_eq!(tile.title(), "Output Column");
+        Ok(())
+    }
+
+    #[test]
+    fn every_listed_data_type_can_be_chosen() -> anyhow::Result<()> {
+        let theme = Theme::default();
+        let font = Arc::new(SDFFont::new(include_bytes!("../../../Deltos/core/fonts/BlexMonoNerdFontMono-Regular.ttf"))?);
+        let mut tile = tile(INPUT_NODE)?;
+        assert!(tile.body(&theme, &font).is_some());
+
+        for (_, name) in DATA_TYPES {
+            tile.set_property("Data Type", name)?;
+            assert_eq!(property(&tile, "Data Type").as_deref(), Some(name));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_data_types_are_refused() -> anyhow::Result<()> {
+        let mut tile = tile(INPUT_NODE)?;
+
+        assert!(tile.set_property("Data Type", "Float").is_err());
+
+        assert_eq!(property(&tile, "Data Type").as_deref(), Some("Decimal"));
+        Ok(())
+    }
+
+    #[test]
+    fn wires_only_run_from_outputs_to_inputs_in_connection_order() -> anyhow::Result<()> {
+        let mut tile = tile("Weights")?;
+        let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+        let (output, input) = (port_id(Side::Output, OUTPUT_PORT), port_id(Side::Input, INPUT_PORT));
+
+        assert!(tile.connect(input, first, input).is_err());
+        assert!(tile.connect(output, first, output).is_err());
+        assert!(tile.connect(output, tile.tile_id(), input).is_err());
+        tile.connect(output, second, input)?;
+        tile.connect(output, first, input)?;
+
+        assert_eq!(tile.wires()[0].wire, Wire::new(second, input));
+        assert!(tile.wires()[0].order < tile.wires()[1].order);
+        tile.disconnect(output, second, input)?;
+        assert_eq!(tile.wires().len(), 1);
+        assert!(tile.disconnect(output, second, input).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_params_are_refused() -> anyhow::Result<()> {
+        let params = [("nope".to_string(), DataStorage::Integer(1))].into_iter().collect();
+
+        assert!(NodeTile::new(Uuid::new_v4(), node_type("Weights")?, params, Vec2::ZERO).is_err());
         Ok(())
     }
 }

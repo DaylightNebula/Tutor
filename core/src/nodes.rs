@@ -12,9 +12,9 @@ use ndarray::{Array2, ArrayView2};
 
 use crate::{data::{DataSheet, DataStorage}, nodes::{inputs::InputNode, outputs::OutputNode}};
 
-pub mod input_schema;
+pub mod input_cell;
 pub mod inputs;
-pub mod output_schema;
+pub mod output_cell;
 pub mod outputs;
 pub mod registry;
 pub mod weights;

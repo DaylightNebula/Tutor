@@ -60,6 +60,9 @@ impl SchemaColumn {
 impl InputSchema {
     /// Creates an input schema layer that is fitted to its columns when the model is built.
     pub fn new() -> Self { Self::default() }
+
+    /// Creates an input schema layer already fitted to `columns`.
+    pub(crate) fn with_columns(columns: Vec<SchemaColumn>) -> Self { Self { columns: Some(columns) } }
 }
 
 inventory::submit! {

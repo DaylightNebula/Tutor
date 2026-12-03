@@ -46,6 +46,9 @@ impl OutputSchema {
     /// Creates an output schema layer that is fitted to its columns when the model is built.
     pub fn new() -> Self { Self::default() }
 
+    /// Creates an output schema layer already fitted to `columns`.
+    pub(crate) fn with_columns(columns: Vec<SchemaColumn>) -> Self { Self { columns: Some(columns) } }
+
     /// The prepared columns, each paired with its kind and its slice of this layer's scores.
     fn column_slices(&self) -> anyhow::Result<Vec<ColumnSlice<'_>>> {
         let Some(columns) = &self.columns else { anyhow::bail!("OutputSchema layer not prepared") };

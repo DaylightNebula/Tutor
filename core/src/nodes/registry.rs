@@ -80,7 +80,7 @@ mod tests {
 
     use ahash::HashSet;
 
-    use crate::{data::{DataType, DesignSchema, SchemaEntry}, nodes::InputSize};
+    use crate::{data::{DataStorage, DataType, DesignSchema, SchemaEntry}, nodes::{InputSize, input_cell::{COLUMN_PARAM, DATA_TYPE_PARAM}}};
 
     #[test]
     fn node_type_names_are_unique() {
@@ -100,10 +100,17 @@ mod tests {
         let sheet = DataSheet::from_csv(schema.to_schema(), "x,label\n1,a\n2,b\n")?;
 
         for node_type in node_types() {
-            let params = (node_type.available_params)()
+            let mut params = (node_type.available_params)()
                 .into_iter()
                 .map(|(name, param)| (name, param.default_data().clone()))
                 .collect::<Params>();
+
+            // column nodes need a column of the right role, the input x or the output label
+            if params.contains_key(COLUMN_PARAM) {
+                let (column, data_type) = if (node_type.inputs)(&params)?.is_empty() { ("x", "Decimal") } else { ("label", "Enum") };
+                params.insert(COLUMN_PARAM, DataStorage::Enum(column.into()));
+                params.insert(DATA_TYPE_PARAM, DataStorage::Enum(data_type.into()));
+            }
             let sizes = (node_type.inputs)(&params)?
                 .into_iter()
                 .map(|(port, input)| match input.size() {
