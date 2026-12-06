@@ -1,4 +1,4 @@
-use std::{any::Any, hash::Hash};
+use std::hash::Hash;
 
 use ahash::{HashSet, HashMap};
 use anyhow::Context;

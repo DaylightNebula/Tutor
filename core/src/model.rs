@@ -144,7 +144,7 @@ pub struct Evaluation {
 
 impl Evaluation {
     /// Wraps every output column's score, output node by output node.
-    pub(crate) fn new(columns: Vec<ColumnScore>) -> Self { Self { columns } }
+    pub fn new(columns: Vec<ColumnScore>) -> Self { Self { columns } }
 }
 
 impl fmt::Display for Evaluation {
