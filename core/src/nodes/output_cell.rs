@@ -1,16 +1,12 @@
 use ahash::HashMap;
+use anyhow::Context;
+use getset::Getters;
 use ndarray::{Array2, ArrayView2};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    data::{DataSheet, DataStorage, Role},
-    layers::{Layer, output_schema::OutputSchema},
-    model::ColumnScore,
-    nodes::{
-        AvailableInput, AvailableOutput, AvailableParam, INPUT_PORT, InputSize, ModelNode, ModelNodeConstructor,
-        OUTPUT_PORT, Params, PortSizes,
-        input_cell::{column_params, fit_column},
-        outputs::OutputNode, port, registry::NodeType, single_port
+    data::{DataConverter, DataSheet, DataStorage, DataType}, graph::{GraphNodeTypeId, GraphNodeType}, nodes::{
+        AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeConstructor, Parameter, Params, outputs::OutputNode, registry::NodeType
     }
 };
 
@@ -19,107 +15,126 @@ use crate::{
 ///
 /// Fields:
 /// * layer: An [`OutputSchema`] fitted to just this node's column when the node is created.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Getters, Clone, Debug, Serialize, Deserialize)]
 pub struct OutputColumnNode {
-    layer: OutputSchema
+    #[getset(get = "pub")]
+    column_name: String,
+    #[getset(get = "pub")]
+    converter: DataConverter
 }
 
-/// Stable ID of the output column node type.
-pub const OUTPUT_COLUMN: &str = "OutputColumn";
+const NAME: &str = "OutputCell";
+const COLUMN_PARAM: &str = "column";
+const INPUT: &str = "output_cell_input";
+const DATA_TYPE_PARAM: &str = "data_type";
 
-inventory::submit! { NodeType::of::<OutputColumnNode>(OUTPUT_COLUMN, "Output Column") }
+const DATA_TYPES: [(DataType, &str); 4] = [
+    (DataType::Decimal, "Decimal"),
+    (DataType::Integer, "Integer"),
+    (DataType::Enum, "Enum"),
+    (DataType::ColorHex, "ColorHex")
+];
 
-impl ModelNodeConstructor for OutputColumnNode {
+inventory::submit! { NodeType::of::<OutputColumnNode>(NAME, "Output Cell") }
 
-    /// The name and data type of the column to predict.
-    fn available_params() -> HashMap<&'static str, AvailableParam> {
-        column_params()
+impl GraphNodeType for OutputColumnNode {
+    fn type_id() -> &'static str { NAME }
+}
+
+impl ModelNodeConstructor for OutputColumnNode {    /// The name and data type of the column to predict.
+    fn available_params() -> HashMap<&'static str, Parameter> {
+        [
+            (COLUMN_PARAM, Parameter::new("Column".to_string(), DataStorage::Enum(String::new()))),
+            (DATA_TYPE_PARAM, Parameter::new("Data Type".to_string(), DataStorage::Enum("Decimal".into())))
+        ].into_iter().collect()
     }
 
     /// One input port of raw scores, as wide as whatever feeds it.
     fn inputs(_params: &Params) -> anyhow::Result<HashMap<&'static str, AvailableInput>> {
-        Ok(single_port(INPUT_PORT, AvailableInput::new("Scores".to_string(), InputSize::Inherited)))
+        Ok([(INPUT, AvailableInput::new("Scores".to_string(), InputSize::Inherited))].into_iter().collect())
     }
 
     /// One output port, as wide as the input port.
-    fn outputs(_params: &Params, prev_layer_sizes: &PortSizes) -> anyhow::Result<HashMap<&'static str, AvailableOutput>> {
-        let width = *port(prev_layer_sizes, INPUT_PORT)?;
-        Ok(single_port(OUTPUT_PORT, AvailableOutput::new("Predictions".to_string(), width)))
+    fn outputs(
+        _params: &Params,
+        _inputs_layer_sizes: &HashMap<&'static str, usize>
+    ) -> anyhow::Result<HashMap<&'static str, AvailableOutput>> {
+        Ok(HashMap::default())
     }
 
     /// Fits a converter to the named output column of `sample_data`, failing if the input port
     /// does not give one score per enum option, or one for a numeric column.
-    fn new(sample_data: &DataSheet, params: &Params, prev_layer_sizes: &PortSizes) -> anyhow::Result<Self> {
-        let column = fit_column(sample_data, params, Role::Output)?;
-        let (name, width) = (column.name().clone(), column.converter().num_weights());
-        let fed = *port(prev_layer_sizes, INPUT_PORT)?;
-        anyhow::ensure!(width == fed, "column \"{name}\" needs {width} scores but is fed {fed}");
-        Ok(Self { layer: OutputSchema::with_columns(vec![column]) })
+    fn new(
+        sample_data: &DataSheet,
+        params: &Params,
+        _input_layer_sizes: &HashMap<&'static str, usize>
+    ) -> anyhow::Result<Self> {
+        let DataStorage::Enum(name) = params.get(COLUMN_PARAM).context("Column Name Param Missing")?
+            else { anyhow::bail!("the {COLUMN_PARAM} param must be a column name") };
+        let DataStorage::Enum(data_type) = params.get(DATA_TYPE_PARAM).context("Data Type Param Missing")?
+            else { anyhow::bail!("the {DATA_TYPE_PARAM} param must be a data type name") };
+
+        let data_type = DATA_TYPES.iter()
+            .find(|(_, type_name)| *type_name == data_type)
+            .map(|(data_type, _)| *data_type)
+            .with_context(|| {
+                let names = DATA_TYPES
+                    .map(|(_, type_name)| type_name)
+                    .join(", ");
+                format!("\"{name}\" is not a data type, use one of {names}")
+            })?;
+
+        let column_idx = sample_data.column_idx(name)
+            .context("Failed to find column index for input cell")?;
+        let sample_data: Vec<DataStorage> = sample_data.iter()
+            .map(|a| a[column_idx].clone())
+            .collect();
+        let converter = data_type.input_converter(&sample_data)?;
+
+        Ok(Self { column_name: name.to_string(), converter })
     }
+}
+
+impl GraphNodeTypeId for OutputColumnNode {
+    fn get_type_id(&self) -> &'static str { NAME }
 }
 
 #[typetag::serde(name = "OutputColumn")]
 impl ModelNode for OutputColumnNode {
-
     /// Applies a softmax to the scores of an enum column, numeric scores pass through.
-    fn forward(&self, inputs: &HashMap<&'static str, ArrayView2<f32>>) -> anyhow::Result<HashMap<&'static str, Array2<f32>>> {
-        Ok(single_port(OUTPUT_PORT, self.layer.transform(*port(inputs, INPUT_PORT)?)?))
+    fn forward(&self, _inputs: &HashMap<&'static str, ArrayView2<f32>>) -> anyhow::Result<HashMap<&'static str, Array2<f32>>> {
+        Ok(HashMap::default())
     }
 
     /// Passes the gradients from `output_loss` back unchanged.
     fn backward(
         &mut self,
-        inputs: &HashMap<&'static str, ArrayView2<f32>>,
-        outputs: &HashMap<&'static str, ArrayView2<f32>>,
+        _inputs: &HashMap<&'static str, ArrayView2<f32>>,
+        _outputs: &HashMap<&'static str, ArrayView2<f32>>,
         output_gradient: &HashMap<&'static str, ArrayView2<f32>>
     ) -> anyhow::Result<HashMap<&'static str, Array2<f32>>> {
-        let input_gradient = self.layer.back_propagate(
-            *port(inputs, INPUT_PORT)?,
-            *port(outputs, OUTPUT_PORT)?,
-            *port(output_gradient, OUTPUT_PORT)?
-        )?;
-        Ok(single_port(INPUT_PORT, input_gradient))
-    }
-
-    /// One score per enum option, or one for a numeric column.
-    fn output_sizes(&self) -> PortSizes {
-        single_port(OUTPUT_PORT, self.layer.output_size(0))
+        let input_gradients = output_gradient.get(INPUT)
+            .context("No output provided for output backward pass")?
+            .to_owned();
+        Ok([(INPUT, input_gradients)].into_iter().collect())
     }
 
     fn as_output_node(&self) -> Option<&dyn OutputNode> { Some(self) }
 }
 
 impl OutputNode for OutputColumnNode {
+    fn output_name(&self) -> &str { &self.column_name }
 
-    /// Encodes the expected value of the column of each row.
-    fn encode_targets(&self, rows: &[&[DataStorage]]) -> anyhow::Result<Array2<f32>> {
-        self.layer.encode_targets(rows)
+    fn decode_storage(&self, target: ArrayView2<f32>) -> anyhow::Result<DataStorage> {
+        let slice = target.as_slice()
+            .context("Output cell target missing for decode_storage")?;
+        self.converter.decode(slice)
+            .context("Failed to decode storage for output cell")
     }
 
-    /// Loss of the output port against `targets`, with the gradient given for the output port.
-    fn output_loss(
-        &self,
-        outputs: &HashMap<&'static str, ArrayView2<f32>>,
-        targets: ArrayView2<f32>
-    ) -> anyhow::Result<(f32, HashMap<&'static str, Array2<f32>>)> {
-        let (loss, gradient) = self.layer.output_loss(*port(outputs, OUTPUT_PORT)?, targets)?;
-        Ok((loss, single_port(OUTPUT_PORT, gradient)))
-    }
-
-    /// Accuracy of an enum column or mean absolute error of a numeric one.
-    fn evaluate(
-        &self,
-        outputs: &HashMap<&'static str, ArrayView2<f32>>,
-        targets: ArrayView2<f32>
-    ) -> anyhow::Result<Vec<ColumnScore>> {
-        self.layer.evaluate(*port(outputs, OUTPUT_PORT)?, targets)
-    }
-
-    /// Reads the output port back into data sheet values.
-    fn decode_outputs(
-        &self,
-        outputs: &HashMap<&'static str, ArrayView2<f32>>
-    ) -> anyhow::Result<Vec<Vec<(usize, DataStorage)>>> {
-        self.layer.decode_outputs(*port(outputs, OUTPUT_PORT)?)
+    fn encode_storage(&self, storage: DataStorage) -> anyhow::Result<Vec<f32>> {
+        let mut vec = Vec::new();
+        self.converter.encode(&storage, &mut vec)?;
+        return Ok(vec);
     }
 }

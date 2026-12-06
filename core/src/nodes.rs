@@ -1,16 +1,11 @@
-//! The nodes a [`GraphModel`](crate::graph::model::GraphModel) is built from.  Each node type
-//! implements [`ModelNode`] to run and [`ModelNodeConstructor`] to be listed and created, and is
-//! registered with a [`NodeType`](registry::NodeType).
-
 use std::fmt::Debug;
 
 use ahash::HashMap;
-use anyhow::Context;
 use derive_more::Constructor;
 use getset::Getters;
 use ndarray::{Array2, ArrayView2};
 
-use crate::{data::{DataSheet, DataStorage}, nodes::{inputs::InputNode, outputs::OutputNode}};
+use crate::{data::{DataSheet, DataStorage}, graph::{GraphNodeTypeId, GraphNodeType}, nodes::{inputs::InputNode, outputs::OutputNode}};
 
 pub mod input_cell;
 pub mod inputs;
@@ -19,12 +14,6 @@ pub mod outputs;
 pub mod registry;
 pub mod weights;
 pub mod zero_neg;
-
-/// Name of the one input port of single input nodes.
-pub const INPUT_PORT: &str = "input";
-
-/// Name of the one output port of single output nodes.
-pub const OUTPUT_PORT: &str = "output";
 
 /// How wide an input port is.
 ///
@@ -43,7 +32,7 @@ pub enum InputSize {
 /// * display_name: The name shown to users, such as in the model editor.
 /// * default_data: The value used when the setting is not changed.
 #[derive(Debug, Clone, Getters, Constructor)]
-pub struct AvailableParam {
+pub struct Parameter {
     #[getset(get = "pub")]
     display_name: String,
     #[getset(get = "pub")]
@@ -79,16 +68,12 @@ pub struct AvailableOutput {
 /// A node's settings, keyed by param name.
 pub type Params = HashMap<&'static str, DataStorage>;
 
-/// The width of each input port, keyed by port name.
-pub type PortSizes = HashMap<&'static str, usize>;
-
 /// Lists a node type's settings and ports and creates nodes of it, used by
 /// [`NodeType`](registry::NodeType) so a [`GraphDesigner`](crate::graph::designer::GraphDesigner)
 /// can offer, check, and build the node type without knowing it.
-pub trait ModelNodeConstructor: ModelNode {
-
+pub trait ModelNodeConstructor: GraphNodeType + ModelNode {
     /// Every setting the node type takes, keyed by param name.
-    fn available_params() -> HashMap<&'static str, AvailableParam>;
+    fn available_params() -> HashMap<&'static str, Parameter>;
 
     /// Every input port a node with `params` has, keyed by port name.
     fn inputs(
@@ -99,7 +84,7 @@ pub trait ModelNodeConstructor: ModelNode {
     /// of the output ports feeding its input ports.
     fn outputs(
         params:& HashMap<&'static str, DataStorage>,
-        prev_layer_sizes: &HashMap<&'static str, usize>
+        input_layer_sizes: &HashMap<&'static str, usize>
     ) -> anyhow::Result<HashMap<&'static str, AvailableOutput>>;
 
     /// Creates a node from its params, fitted to the sample data and sized from the widths of
@@ -107,7 +92,7 @@ pub trait ModelNodeConstructor: ModelNode {
     fn new(
         sample_data: &DataSheet,
         params: &HashMap<&'static str, DataStorage>,
-        prev_layer_sizes: &HashMap<&'static str, usize>
+        input_layer_sizes: &HashMap<&'static str, usize>
     ) -> anyhow::Result<Self> where Self: Sized;
 }
 
@@ -115,7 +100,7 @@ pub trait ModelNodeConstructor: ModelNode {
 /// input ports into arrays on its output ports, one row per data sheet row.  Saved by typetag
 /// under its node type's name.
 #[typetag::serde(tag = "type")]
-pub trait ModelNode: Debug + Send {
+pub trait ModelNode: GraphNodeTypeId + Debug + Send {
     /// Runs a batch through the node, giving every output port's array keyed by port.
     fn forward(
         &self,
@@ -142,27 +127,9 @@ pub trait ModelNode: Debug + Send {
         Ok(())
     }
 
-    /// The width of each output port.  Known once the node is created, so building a graph reads
-    /// it to size the nodes this one feeds, even when the width depends on the sample data.
-    fn output_sizes(&self) -> PortSizes;
-
     /// This node as an [`InputNode`] if it reads data sheet rows, `None` by default.
     fn as_input_node(&self) -> Option<&dyn InputNode> { None }
 
     /// This node as an [`OutputNode`] if it predicts data sheet columns, `None` by default.
     fn as_output_node(&self) -> Option<&dyn OutputNode> { None }
-}
-
-/// The value of `name` in a map keyed by port.
-pub(crate) fn port<'a, T>(ports: &'a HashMap<&'static str, T>, name: &str) -> anyhow::Result<&'a T> {
-    ports
-        .get(name)
-        .with_context(|| format!("no value given for port {name}"))
-}
-
-/// A map keyed by port holding only `value` under `name`.
-pub(crate) fn single_port<T>(name: &'static str, value: T) -> HashMap<&'static str, T> {
-    [(name, value)]
-        .into_iter()
-        .collect()
 }

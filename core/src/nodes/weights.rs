@@ -1,108 +1,161 @@
 use ahash::HashMap;
 use anyhow::Context;
-use ndarray::{Array2, ArrayView2};
+use getset::{CopyGetters, Getters};
+use ndarray::{Array1, Array2, ArrayView2, Axis};
+use ndarray_rand::RandomExt;
+use rand::distributions::Uniform;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    data::{DataSheet, DataStorage},
-    layers::{Layer, weights::Weights},
-    nodes::{
-        AvailableInput, AvailableOutput, AvailableParam, INPUT_PORT, InputSize, ModelNode, ModelNodeConstructor,
-        OUTPUT_PORT, Params, PortSizes, port, registry::NodeType, single_port
+    data::{DataSheet, DataStorage}, graph::{GraphNodeTypeId, GraphNodeType}, nodes::{
+        AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeConstructor, Parameter, Params, registry::NodeType
     }
 };
 
-/// Name of the param holding the number of outputs.
+const NAME: &str = "Weights";
+const INPUT: &str = "weights_input";
+const OUTPUT: &str = "outputs_input";
 const DEPTH_PARAM: &str = "depth";
-
-/// Name of the param holding the weight decay strength.
 const WEIGHT_DECAY_PARAM: &str = "weight_decay";
 
-/// A fully connected layer, every output a weighted sum of every input plus a bias, run by a
-/// [`Weights`] layer.
-///
-/// Fields:
-/// * layer: The weights, sized and randomized when the node is created.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Getters, CopyGetters, Serialize, Deserialize)]
 pub struct WeightsNode {
-    layer: Weights
+    #[getset(get = "pub")]
+    weights: Array2<f32>,
+    #[getset(get = "pub")]
+    biases: Array1<f32>,
+    #[serde(skip, default)]
+    #[getset(get = "pub")]
+    training_info: Option<WeightsTrainingInfo>,
+    #[getset(get_copy = "pub")]
+    weight_decay: f32,
+    #[getset(get_copy = "pub")]
+    depth: usize
+}
+
+#[derive(Clone, Debug)]
+pub struct WeightsTrainingInfo {
+    gradient_weights: Array2<f32>,
+    gradient_biases: Array1<f32>
 }
 
 inventory::submit! { NodeType::of::<WeightsNode>("Weights", "Weights") }
 
-impl ModelNodeConstructor for WeightsNode {
+impl GraphNodeType for WeightsNode {
+    fn type_id() -> &'static str { NAME }
+}
 
+impl ModelNodeConstructor for WeightsNode {
     /// The number of outputs and the weight decay strength.
-    fn available_params() -> HashMap<&'static str, AvailableParam> {
+    fn available_params() -> HashMap<&'static str, Parameter> {
         [
-            (DEPTH_PARAM, AvailableParam::new("Depth".to_string(), DataStorage::Integer(1))),
-            (WEIGHT_DECAY_PARAM, AvailableParam::new("Weight Decay".to_string(), DataStorage::Decimal(0.0)))
-        ]
-            .into_iter()
-            .collect()
+            (DEPTH_PARAM, Parameter::new("Depth".to_string(), DataStorage::Integer(1))),
+            (WEIGHT_DECAY_PARAM, Parameter::new("Weight Decay".to_string(), DataStorage::Decimal(0.0)))
+        ].into_iter().collect()
     }
 
     /// One input port, as wide as whatever feeds it.
     fn inputs(_params: &Params) -> anyhow::Result<HashMap<&'static str, AvailableInput>> {
-        Ok(single_port(INPUT_PORT, AvailableInput::new("Input".to_string(), InputSize::Inherited)))
+        Ok([(INPUT, AvailableInput::new("Input".to_string(), InputSize::Inherited))].into_iter().collect())
     }
 
     /// One output port, `depth` wide.
-    fn outputs(params: &Params, _prev_layer_sizes: &PortSizes) -> anyhow::Result<HashMap<&'static str, AvailableOutput>> {
-        Ok(single_port(OUTPUT_PORT, AvailableOutput::new("Scores".to_string(), depth(params)?)))
+    fn outputs(params: &Params, _prev_layer_sizes: &HashMap<&'static str, usize>) -> anyhow::Result<HashMap<&'static str, AvailableOutput>> {
+        let DataStorage::Integer(depth) = params.get(DEPTH_PARAM)
+            .context("Missing depth param")?
+            else { anyhow::bail!("Depth parameter invalid type") };
+        let depth = *depth as usize;
+        if depth >= 1 { anyhow::bail!("Depth must be 1 or greater") }
+
+        Ok([(OUTPUT, AvailableOutput::new("Scores".to_string(), depth))].into_iter().collect())
     }
 
     /// Randomizes weights sized to the input port's width.
-    fn new(sample_data: &DataSheet, params: &Params, prev_layer_sizes: &PortSizes) -> anyhow::Result<Self> {
-        let weight_decay = match port(params, WEIGHT_DECAY_PARAM).context("missing weight decay param")? {
-            DataStorage::Decimal(weight_decay) => *weight_decay,
-            other => anyhow::bail!("weight decay must be a decimal but got {other:?}")
-        };
+    fn new(
+        _sample_data: &DataSheet,
+        params: &Params,
+        input_layer_sizes: &HashMap<&'static str, usize>
+    ) -> anyhow::Result<Self> {
+        // load critical parameters
+        let DataStorage::Decimal(weight_decay) = params.get(WEIGHT_DECAY_PARAM)
+            .context("Missing weight decay param")?
+            else { anyhow::bail!("Weight decay parameter invalid type") };
+        let DataStorage::Integer(depth) = params.get(DEPTH_PARAM)
+            .context("Missing depth param")?
+            else { anyhow::bail!("Depth parameter invalid type") };
 
-        let mut layer = Weights::random(depth(params)?, weight_decay);
-        layer.prepare_train(sample_data, *port(prev_layer_sizes, INPUT_PORT)?)?;
-        Ok(Self { layer })
+        // convert inputs to something usable
+        let weight_decay = *weight_decay;
+        let depth = *depth as usize;
+        if depth >= 1 { anyhow::bail!("Depth must be 1 or greater") }
+
+        // generate initial weights and biases via randomness
+        let input_count = *input_layer_sizes.get(INPUT).context("Input size missing")?;
+        let scale = (2.0 / input_count as f32).sqrt();
+        let weights = Array2::random((input_count, depth), Uniform::new(-scale, scale));
+        let biases = Array1::zeros(depth);
+
+        Ok(Self {
+            weights, biases,
+            training_info: None,
+            weight_decay,
+            depth
+        })
     }
+}
+
+impl GraphNodeTypeId for WeightsNode {
+    fn get_type_id(&self) -> &'static str { NAME }
 }
 
 #[typetag::serde(name = "Weights")]
 impl ModelNode for WeightsNode {
-
     /// Weighted sum of the input port plus the biases.
     fn forward(&self, inputs: &HashMap<&'static str, ArrayView2<f32>>) -> anyhow::Result<HashMap<&'static str, Array2<f32>>> {
-        Ok(single_port(OUTPUT_PORT, self.layer.transform(*port(inputs, INPUT_PORT)?)?))
+        let inputs = inputs.get(INPUT).context("Missing inputs")?;
+
+        let result = inputs.dot(&self.weights) + &self.biases;
+        Ok([(OUTPUT, result)].into_iter().collect())
     }
 
     /// Adds the batch's gradients to the running totals and gives the input port's gradient.
     fn backward(
         &mut self,
         inputs: &HashMap<&'static str, ArrayView2<f32>>,
-        outputs: &HashMap<&'static str, ArrayView2<f32>>,
-        output_gradient: &HashMap<&'static str, ArrayView2<f32>>
+        _outputs: &HashMap<&'static str, ArrayView2<f32>>,
+        output_gradients: &HashMap<&'static str, ArrayView2<f32>>
     ) -> anyhow::Result<HashMap<&'static str, Array2<f32>>> {
-        let input_gradient = self.layer.back_propagate(
-            *port(inputs, INPUT_PORT)?,
-            *port(outputs, OUTPUT_PORT)?,
-            *port(output_gradient, OUTPUT_PORT)?
-        )?;
-        Ok(single_port(INPUT_PORT, input_gradient))
+        let inputs = inputs.get(INPUT).context("Missing inputs")?;
+        let output_gradients = output_gradients.get(OUTPUT).context("Missing output gradients")?;
+
+        let training_info = self.training_info
+            .get_or_insert_with(|| WeightsTrainingInfo {
+                gradient_weights: Array2::zeros(self.weights.raw_dim()),
+                gradient_biases: Array1::zeros(self.biases.raw_dim())
+            });
+
+        training_info.gradient_weights += &inputs.t().dot(output_gradients);
+        training_info.gradient_biases += &output_gradients.sum_axis(Axis(0));
+
+        let input_gradients = output_gradients.dot(&self.weights.t());
+        Ok([(INPUT, input_gradients)].into_iter().collect())
     }
 
     /// Steps the weights against the averaged gradients.
     fn training_step(&mut self, learning_rate: f32, n: f32) -> anyhow::Result<()> {
-        self.layer.perform_epoch_step(learning_rate, n)
-    }
+        let training_info = self.training_info.as_mut()
+            .context("Training info not initialized before training_step")?;
 
-    /// `depth` outputs.
-    fn output_sizes(&self) -> PortSizes {
-        single_port(OUTPUT_PORT, self.layer.depth())
-    }
-}
+        self.weights.zip_mut_with(&training_info.gradient_weights, |weight, gradient| {
+            *weight -= learning_rate * (gradient / n + self.weight_decay * *weight);
+        });
+        self.biases.zip_mut_with(&training_info.gradient_biases, |bias, gradient| {
+            *bias -= learning_rate * gradient / n;
+        });
 
-/// The depth param as a number of outputs, at least 1.
-fn depth(params: &Params) -> anyhow::Result<usize> {
-    match port(params, DEPTH_PARAM).context("missing depth param")? {
-        DataStorage::Integer(depth) if *depth >= 1 => Ok(*depth as usize),
-        other => anyhow::bail!("depth must be a positive integer but got {other:?}")
+        training_info.gradient_weights.fill(0.0);
+        training_info.gradient_biases.fill(0.0);
+
+        Ok(())
     }
 }

@@ -1,117 +1,120 @@
-//! Models built from a graph of [`ModelNode`](crate::nodes::ModelNode)s wired port to port, laid
-//! out with a [`GraphDesigner`](designer::GraphDesigner) and built into a
-//! [`GraphModel`](model::GraphModel).
+use std::{any::Any, hash::Hash};
 
-use ahash::HashMap;
+use ahash::{HashSet, HashMap};
 use anyhow::Context;
-use serde::{Deserialize, Deserializer};
-use serde_json::Value;
+use derive_more::{Deref, DerefMut};
 use uuid::Uuid;
 
-use crate::{data::DataStorage, nodes::{Params, registry::NodeType}};
-
-pub mod designer;
-pub mod model;
-
-/// A readable name for a node, its type and the start of its ID, such as `Weights node 3f2a9c1e`.
-pub(crate) fn describe_node(id: Uuid, node_type: &str) -> String {
-    let short_id = id
-        .simple()
-        .to_string();
-    format!("{node_type} node {}", &short_id[.. 8])
+/// A basic graph directional cyclic graph implementation to allow nodes
+/// to pass information through graphs to produce some outputs.
+///
+/// Generic T: The data stored in each node, must implement a graph node type ID.
+///     * Note: If graphs only have one possible type of node, they may all
+///             return the same graph node type ID.
+/// Generic I: How are input and output slots of nodes identified.
+#[derive(Default, Clone)]
+pub struct Graph<T: Clone + GraphNodeTypeId, I: Clone + Eq + Hash> {
+    pub nodes: HashMap<Uuid, Node<T, I>>,
+    pub type_lookup: HashMap<&'static str, HashSet<Uuid>>
 }
 
-/// Every param of a node of `node_type`, its value in `values` or else the default, keyed by the
-/// node type's own names.
-///
-/// # Errors
-/// * `values` has a param the node type does not take.
-pub(crate) fn static_params(node_type: &NodeType, values: &HashMap<String, DataStorage>) -> anyhow::Result<Params> {
-    let available = (node_type.available_params)();
-    let mut names = values
-        .keys()
-        .collect::<Vec<_>>();
-    names.sort();
-    if let Some(name) = names.into_iter().find(|name| !available.contains_key(name.as_str())) {
-        anyhow::bail!("{} nodes have no param {name}", node_type.name);
+/// An internal node used for `GraphNode`.  Stores the nodes data (T), and
+/// its outgoing links.
+#[derive(Clone, Deref, DerefMut)]
+pub struct Node<T: Clone + GraphNodeTypeId, I: Clone + Eq + Hash> {
+    #[deref] #[deref_mut]
+    data: T,
+    outgoing_links: HashMap<I, (Uuid, I)>
+}
+
+/// Trait to identify a types graph type ID.  Must be the same between runs.
+pub trait GraphNodeType {
+    fn type_id() -> &'static str;
+}
+
+/// Trait to identify a types graph type ID for different nodes data.  Must
+/// be the same between runs.
+pub trait GraphNodeTypeId {
+    fn get_type_id(&self) -> &'static str;
+}
+
+impl <T: Clone + GraphNodeTypeId, I: Clone + Eq + Hash> Graph<T, I> {
+
+    /// Get the content of a node of type T immutably using its ID.
+    pub fn get(&self, id: Uuid) -> Option<&T> {
+        self.nodes.get(&id).map(|a| &a.data)
     }
 
-    Ok(available
-        .into_iter()
-        .map(|(name, param)| {
-            let value = values
-                .get(name)
-                .unwrap_or(param.default_data())
-                .clone();
-            (name, value)
-        })
-        .collect())
-}
+    /// Get the content of a node of type T mutably using its ID.
+    pub fn get_mut(&mut self, id: Uuid) -> Option<&mut T> {
+        self.nodes.get_mut(&id).map(|a| &mut a.data)
+    }
 
-/// The sources of one saved input port: a single source in version 1 files, a list after.
-///
-/// Variants:
-/// * One: A version 1 port, fed by exactly one source.
-/// * Many: Every source of the port, in connection order.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum SavedSources<T> {
-    One(T),
-    Many(Vec<T>)
-}
+    /// Returns all nodes that are of the given type of G.
+    pub fn all_of_type<G: GraphNodeType>(&self) -> impl Iterator<Item = &T> {
+        self.type_lookup.get(G::type_id())
+            .into_iter()
+            .flatten()
+            .map(|id| &self.nodes[id].data)
+    }
 
-/// Reads saved input ports keyed by port name, each fed by one source (version 1) or a list of
-/// sources.
-pub(crate) fn port_sources<'de, D, M, T>(deserializer: D) -> Result<M, D::Error>
-where
-    D: Deserializer<'de>,
-    M: FromIterator<(String, Vec<T>)>,
-    T: Deserialize<'de>
-{
-    let saved = std::collections::BTreeMap::<String, SavedSources<T>>::deserialize(deserializer)?;
-    Ok(saved
-        .into_iter()
-        .map(|(port, sources)| match sources {
-            SavedSources::One(source) => (port, vec![source]),
-            SavedSources::Many(sources) => (port, sources)
-        })
-        .collect())
-}
+    /// Returns all nodes that are of the given type of G.
+    pub fn all_of_type_mut<G: GraphNodeType>(&mut self) -> impl Iterator<Item = &mut T> {
+        let ids = self.type_lookup.get(G::type_id());
+        self.nodes
+            .iter_mut()
+            .filter(move |(id, _)| ids.is_some_and(|set| set.contains(*id)))
+            .map(|(_, node)| &mut node.data)
+    }
 
-/// Adds the `format` and `version` fields that mark a saved graph file to its json object.
-///
-/// # Errors
-/// * `saved` is not a json object.
-pub(crate) fn mark_format(saved: &mut Value, format: &str, version: u32) -> anyhow::Result<()> {
-    let object = saved
-        .as_object_mut()
-        .context("saved graphs must be json objects")?;
-    object.insert("format".into(), format.into());
-    object.insert("version".into(), version.into());
-    Ok(())
-}
+    /// Insert a new node of type T into this graph.
+    ///
+    /// Returns the nodes assigned ID.
+    pub fn insert(&mut self, node: T) -> Uuid {
+        let id = Uuid::new_v4();
+        self.insert_id(id, node);
+        return id;
+    }
 
-/// Checks a saved file's `format` and `version` fields before reading the rest, so files of the
-/// wrong kind, the old layer based files, or files from newer versions fail with a clear error.
-///
-/// # Errors
-/// * The file has no `format` field, a different format, or a version newer than `version`.
-pub(crate) fn check_format(saved: &Value, format: &str, version: u32) -> anyhow::Result<()> {
-    let Some(found) = saved.get("format") else {
-        anyhow::bail!(
-            "this is not a {format} file, it has no format field.  Files saved by the old layer based \
-             Model or ModelDesigner cannot be read as graphs"
-        );
-    };
-    anyhow::ensure!(found == format, "this is a {found} file, not a {format} file");
+    /// Insert a new node of type T at a specific id.
+    pub fn insert_id(&mut self, id: Uuid, data: T) {
+        let type_id = data.get_type_id();
+        self.nodes.insert(id, Node { data, outgoing_links: HashMap::default() });
+        self.type_lookup
+            .entry(type_id)
+            .or_default()
+            .insert(id);
+    }
 
-    let found_version = saved
-        .get("version")
-        .and_then(Value::as_u64)
-        .context("the file has no version number")?;
-    anyhow::ensure!(
-        found_version <= u64::from(version),
-        "the file is version {found_version} of {format}, but only up to version {version} can be read"
-    );
-    Ok(())
+    /// Remove a specific node of a given ID.
+    ///
+    /// Returns an option that is filled if the ID
+    /// referenced a node.
+    pub fn remove(&mut self, id: Uuid) -> Option<T> {
+        let Some(removed) = self.nodes.remove(&id)
+            else { return None };
+
+        self.type_lookup
+            .entry(removed.get_type_id())
+            .or_default()
+            .remove(&id);
+
+        return Some(removed.data);
+    }
+
+    /// Establish a one directional link between one output slot of type I
+    pub fn link(&mut self, from: Uuid, from_output_id: I, to: Uuid, to_input_id: I) -> anyhow::Result<()> {
+        // filter some illegal states
+        if from == to { anyhow::bail!("Nodes cannot reference themselves directly") }
+        if !self.nodes.contains_key(&to) { anyhow::bail!("To ID does not reference an actual node in the graph") }
+
+        // get from node
+        let node = self.nodes.get_mut(&from)
+            .context("From ID does not reference an actual node in the graph")?;
+
+        // add link
+        node.outgoing_links.insert(from_output_id, (to, to_input_id));
+
+        Ok(())
+    }
 }
