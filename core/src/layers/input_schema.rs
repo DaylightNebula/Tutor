@@ -62,7 +62,7 @@ impl InputSchema {
     pub fn new() -> Self { Self::default() }
 
     /// Creates an input schema layer already fitted to `columns`.
-    pub(crate) fn with_columns(columns: Vec<SchemaColumn>) -> Self { Self { columns: Some(columns) } }
+    pub fn with_columns(columns: Vec<SchemaColumn>) -> Self { Self { columns: Some(columns) } }
 }
 
 inventory::submit! {
