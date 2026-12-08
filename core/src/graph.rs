@@ -6,8 +6,6 @@ use derive_more::{Deref, DerefMut};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::nodes::ModelNode;
-
 pub mod design;
 pub mod model;
 
