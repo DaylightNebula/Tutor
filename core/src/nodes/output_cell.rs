@@ -25,10 +25,10 @@ pub struct OutputColumnNode {
 }
 
 const ID: Uuid                = uuid!("01a24e66-6552-71ee-b803-ce735b0f63b4");
-const INPUT: Uuid             = uuid!("7141749d-ad9b-43ba-937c-b5f5952d4c59");
-const OUTPUT: Uuid            = uuid!("5d6b0c3e-8f2a-4e71-9a4c-2b7e1f9d3a68");
-const COLUMN_PARAM: Uuid      = uuid!("149d22d7-fbfc-4ff3-9ce1-e4989e2d9b68");
-const DATA_TYPE_PARAM: Uuid   = uuid!("32338875-5262-4d81-af05-ce9951e37544");
+pub const INPUT: Uuid             = uuid!("7141749d-ad9b-43ba-937c-b5f5952d4c59");
+pub const OUTPUT: Uuid            = uuid!("5d6b0c3e-8f2a-4e71-9a4c-2b7e1f9d3a68");
+pub const COLUMN_PARAM: Uuid      = uuid!("149d22d7-fbfc-4ff3-9ce1-e4989e2d9b68");
+pub const DATA_TYPE_PARAM: Uuid   = uuid!("32338875-5262-4d81-af05-ce9951e37544");
 
 const DATA_TYPES: [(DataType, &str); 4] = [
     (DataType::Decimal, "Decimal"),
@@ -44,10 +44,11 @@ impl GraphNodeType for OutputColumnNode {
 }
 
 impl ModelNodeConstructor for OutputColumnNode {    /// The name and data type of the column to predict.
-    fn available_params() -> HashMap<Uuid, Parameter> {
+    fn available_params(_params: &Params) -> HashMap<Uuid, Parameter> {
         [
             (COLUMN_PARAM, Parameter::new("Column".to_string(), DataStorage::Enum(String::new()))),
-            (DATA_TYPE_PARAM, Parameter::new("Data Type".to_string(), DataStorage::Enum("Decimal".into())))
+            (DATA_TYPE_PARAM, Parameter::new("Data Type".to_string(), DataStorage::Enum("Decimal".into()))
+                .with_choices(DATA_TYPES.map(|(_, name)| name.to_string()).to_vec()))
         ].into_iter().collect()
     }
 

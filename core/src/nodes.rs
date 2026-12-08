@@ -8,11 +8,13 @@ use uuid::Uuid;
 
 use crate::{data::{DataSheet, DataStorage}, graph::{GraphNodeTypeId, GraphNodeType}, nodes::{inputs::InputNode, outputs::OutputNode}};
 
+pub mod combine;
 pub mod input_cell;
 pub mod inputs;
 pub mod output_cell;
 pub mod outputs;
 pub mod registry;
+pub mod splitter;
 pub mod weights;
 pub mod zero_neg;
 
@@ -32,12 +34,29 @@ pub enum InputSize {
 /// Fields:
 /// * display_name: The name shown to users, such as in the model editor.
 /// * default_data: The value used when the setting is not changed.
-#[derive(Debug, Clone, Getters, Constructor)]
+/// * choices: The only values the setting may take, shown as a list to pick from, or `None` if
+///   any value of the default's kind is allowed.
+#[derive(Debug, Clone, Getters)]
 pub struct Parameter {
     #[getset(get = "pub")]
     display_name: String,
     #[getset(get = "pub")]
-    default_data: DataStorage
+    default_data: DataStorage,
+    #[getset(get = "pub")]
+    choices: Option<Vec<String>>
+}
+
+impl Parameter {
+    /// A setting shown as `display_name` that starts at `default_data`.
+    pub fn new(display_name: String, default_data: DataStorage) -> Self {
+        Self { display_name, default_data, choices: None }
+    }
+
+    /// Limits the setting to one of `choices`.
+    pub fn with_choices(mut self, choices: Vec<String>) -> Self {
+        self.choices = Some(choices);
+        self
+    }
 }
 
 /// An input port a node type has, listed by `ModelNodeConstructor::inputs`.
@@ -73,8 +92,9 @@ pub type Params = HashMap<Uuid, DataStorage>;
 /// [`NodeType`](registry::NodeType) so a [`GraphDesigner`](crate::graph::designer::GraphDesigner)
 /// can offer, check, and build the node type without knowing it.
 pub trait ModelNodeConstructor: GraphNodeType + ModelNode {
-    /// Every setting the node type takes, keyed by param name.
-    fn available_params() -> HashMap<Uuid, Parameter>;
+    /// Every setting the node type takes with `params` set, keyed by param ID.  Most node types
+    /// ignore `params`, but some take more settings as others grow, such as one per output.
+    fn available_params(params: &Params) -> HashMap<Uuid, Parameter>;
 
     /// Every input port a node with `params` has, keyed by port name.
     fn inputs(

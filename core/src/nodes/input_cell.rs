@@ -12,11 +12,11 @@ use crate::{
 };
 
 const ID: Uuid                = uuid!("01a24e60-5705-733d-846f-b850bc94b297");
-const OUTPUT: Uuid            = uuid!("e2cedb78-017b-426e-a4e3-5c851472cc1d");
-const COLUMN_PARAM: Uuid      = uuid!("88a05e95-c53c-4cd8-bb19-6a2df37cfc4d");
-const DATA_TYPE_PARAM: Uuid   = uuid!("9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20");
+pub const OUTPUT: Uuid            = uuid!("e2cedb78-017b-426e-a4e3-5c851472cc1d");
+pub const COLUMN_PARAM: Uuid      = uuid!("88a05e95-c53c-4cd8-bb19-6a2df37cfc4d");
+pub const DATA_TYPE_PARAM: Uuid   = uuid!("9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20");
 
-const DATA_TYPES: [(DataType, &str); 4] = [
+pub const DATA_TYPES: [(DataType, &str); 4] = [
     (DataType::Decimal, "Decimal"),
     (DataType::Integer, "Integer"),
     (DataType::Enum, "Enum"),
@@ -44,10 +44,11 @@ impl GraphNodeType for InputColumnNode {
 
 impl ModelNodeConstructor for InputColumnNode {
     /// The name and data type of the column to read.
-    fn available_params() -> HashMap<Uuid, Parameter> {
+    fn available_params(_params: &Params) -> HashMap<Uuid, Parameter> {
         [
             (COLUMN_PARAM, Parameter::new("Column".to_string(), DataStorage::Enum(String::new()))),
-            (DATA_TYPE_PARAM, Parameter::new("Data Type".to_string(), DataStorage::Enum("Decimal".into())))
+            (DATA_TYPE_PARAM, Parameter::new("Data Type".to_string(), DataStorage::Enum("Decimal".into()))
+                .with_choices(DATA_TYPES.map(|(_, name)| name.to_string()).to_vec()))
         ].into_iter().collect()
     }
 

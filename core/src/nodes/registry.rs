@@ -21,7 +21,7 @@ use crate::{data::DataSheet, nodes::{AvailableInput, AvailableOutput, Parameter,
 pub struct NodeType {
     pub id: Uuid,
     pub display_name: &'static str,
-    pub available_params: fn() -> HashMap<Uuid, Parameter>,
+    pub available_params: fn(&Params) -> HashMap<Uuid, Parameter>,
     pub inputs: fn(&Params) -> anyhow::Result<HashMap<Uuid, AvailableInput>>,
     pub outputs: fn(&Params, &HashMap<Uuid, usize>) -> anyhow::Result<HashMap<Uuid, AvailableOutput>>,
     pub create: fn(&DataSheet, &Params, &HashMap<Uuid, usize>) -> anyhow::Result<Box<dyn ModelNode>>

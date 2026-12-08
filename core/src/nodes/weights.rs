@@ -14,10 +14,10 @@ use crate::{
 };
 
 const ID: Uuid                   = uuid!("01a24e67-5182-7680-b024-c9fc0f9a256b");
-const INPUT: Uuid                = uuid!("0472c1e5-3cf7-4e0b-b131-f138de90da2a");
-const OUTPUT: Uuid               = uuid!("6643c8cb-5ae0-4d5d-970e-2940c7dd9379");
-const DEPTH_PARAM: Uuid          = uuid!("8603e57c-9089-461f-a2ef-db84620aaf00");
-const WEIGHT_DECAY_PARAM: Uuid   = uuid!("48033355-fc24-4fb6-b794-178819c0acfe");
+pub const INPUT: Uuid                = uuid!("0472c1e5-3cf7-4e0b-b131-f138de90da2a");
+pub const OUTPUT: Uuid               = uuid!("6643c8cb-5ae0-4d5d-970e-2940c7dd9379");
+pub const DEPTH_PARAM: Uuid          = uuid!("8603e57c-9089-461f-a2ef-db84620aaf00");
+pub const WEIGHT_DECAY_PARAM: Uuid   = uuid!("48033355-fc24-4fb6-b794-178819c0acfe");
 
 #[derive(Clone, Debug, Getters, CopyGetters, Serialize, Deserialize)]
 pub struct WeightsNode {
@@ -48,7 +48,7 @@ impl GraphNodeType for WeightsNode {
 
 impl ModelNodeConstructor for WeightsNode {
     /// The number of outputs and the weight decay strength.
-    fn available_params() -> HashMap<Uuid, Parameter> {
+    fn available_params(_params: &Params) -> HashMap<Uuid, Parameter> {
         [
             (DEPTH_PARAM, Parameter::new("Depth".to_string(), DataStorage::Integer(1))),
             (WEIGHT_DECAY_PARAM, Parameter::new("Weight Decay".to_string(), DataStorage::Decimal(0.0)))
@@ -66,7 +66,7 @@ impl ModelNodeConstructor for WeightsNode {
             .context("Missing depth param")?
             else { anyhow::bail!("Depth parameter invalid type") };
         let depth = *depth as usize;
-        if depth >= 1 { anyhow::bail!("Depth must be 1 or greater") }
+        if depth < 1 { anyhow::bail!("Depth must be 1 or greater") }
 
         Ok([(OUTPUT, AvailableOutput::new("Scores".to_string(), depth))].into_iter().collect())
     }
@@ -88,7 +88,7 @@ impl ModelNodeConstructor for WeightsNode {
         // convert inputs to something usable
         let weight_decay = *weight_decay;
         let depth = *depth as usize;
-        if depth >= 1 { anyhow::bail!("Depth must be 1 or greater") }
+        if depth < 1 { anyhow::bail!("Depth must be 1 or greater") }
 
         // generate initial weights and biases via randomness
         let input_count = *input_layer_sizes.get(&INPUT).context("Input size missing")?;

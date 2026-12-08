@@ -16,10 +16,40 @@ pub mod model;
 ///     * Note: If graphs only have one possible type of node, they may all
 ///             return the same graph node type ID.
 /// Generic I: How are input and output slots of nodes identified.
+///
+/// Saved as just its nodes, the type lookup is rebuilt from them when loaded.
 #[derive(Default, Serialize, Deserialize, Clone)]
+#[serde(from = "SavedGraph<T, I>", bound(
+    serialize = "T: Serialize, I: Serialize",
+    deserialize = "T: Deserialize<'de>, I: Deserialize<'de>"
+))]
 pub struct Graph<T: Clone + GraphNodeTypeId, I: Clone + Eq + Hash> {
     pub nodes: HashMap<Uuid, Node<T, I>>,
+    #[serde(skip)]
     pub type_lookup: HashMap<Uuid, HashSet<Uuid>>
+}
+
+/// The saved form of a [`Graph`], its nodes without the type lookup worked out from them.
+///
+/// Fields:
+/// * nodes: Every node of the graph, keyed by its ID.
+#[derive(Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>, I: Deserialize<'de>"))]
+struct SavedGraph<T: Clone + GraphNodeTypeId, I: Clone + Eq + Hash> {
+    nodes: HashMap<Uuid, Node<T, I>>
+}
+
+impl<T: Clone + GraphNodeTypeId, I: Clone + Eq + Hash> From<SavedGraph<T, I>> for Graph<T, I> {
+    fn from(saved: SavedGraph<T, I>) -> Self {
+        let mut type_lookup: HashMap<Uuid, HashSet<Uuid>> = HashMap::default();
+        for (id, node) in &saved.nodes {
+            type_lookup
+                .entry(node.data.get_type_id())
+                .or_default()
+                .insert(*id);
+        }
+        Self { nodes: saved.nodes, type_lookup }
+    }
 }
 
 /// An internal node used for `GraphNode`.  Stores the nodes data (T), and
@@ -29,6 +59,11 @@ pub struct Node<T: Clone + GraphNodeTypeId, I: Clone + Eq + Hash> {
     #[deref] #[deref_mut]
     data: T,
     outgoing_links: HashMap<I, (Uuid, I)>
+}
+
+impl<T: Clone + GraphNodeTypeId, I: Clone + Eq + Hash> Node<T, I> {
+    /// Every link out of this node, keyed by output slot, as the node and input slot it feeds.
+    pub fn outgoing_links(&self) -> &HashMap<I, (Uuid, I)> { &self.outgoing_links }
 }
 
 /// Trait to identify a types graph type ID.  Must be the same between runs.

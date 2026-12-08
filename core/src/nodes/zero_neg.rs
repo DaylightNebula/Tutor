@@ -11,8 +11,8 @@ use crate::{
 };
 
 const ID: Uuid       = uuid!("01a24e67-0e46-72db-b454-116e7187b938");
-const INPUT: Uuid    = uuid!("2346d47a-a6f0-4723-8cbc-c37dba877a16");
-const OUTPUT: Uuid   = uuid!("99acdbbf-e36d-4748-8dcb-f4ec2f4ef7c6");
+pub const INPUT: Uuid    = uuid!("2346d47a-a6f0-4723-8cbc-c37dba877a16");
+pub const OUTPUT: Uuid   = uuid!("99acdbbf-e36d-4748-8dcb-f4ec2f4ef7c6");
 
 /// Replaces every negative input with 0 (ReLU), run by a [`ZeroNegative`] layer.
 ///
@@ -31,7 +31,7 @@ impl GraphNodeType for ZeroNegativeNode {
 
 impl ModelNodeConstructor for ZeroNegativeNode {
     /// No settings.
-    fn available_params() -> HashMap<Uuid, Parameter> {
+    fn available_params(_params: &Params) -> HashMap<Uuid, Parameter> {
         HashMap::default()
     }
 

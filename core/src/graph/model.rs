@@ -2,15 +2,18 @@ use std::collections::LinkedList;
 
 use ahash::HashMap;
 use anyhow::Context;
+use derive_more::{Deref, DerefMut};
 use ndarray::{Array1, Array2, ArrayView2, Axis};
+use rand::seq::SliceRandom;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    data::{DataSheet, DataStorage}, graph::{Graph, design::DesignGraph}, nodes::{InputSize, ModelNode, Params, registry::NodeType}
+    data::{DataSheet, DataStorage, DataType, Role}, graph::{Graph, design::DesignGraph}, model::{ColumnScore, Evaluation},
+    nodes::{InputSize, ModelNode, Params, registry::NodeType}
 };
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Deref, DerefMut)]
 pub struct ModelGraph(Graph<Box<dyn ModelNode>, Uuid>);
 
 /// The `(inputs, outputs)` every node saw in a forward pass, keyed by node then port.
@@ -61,9 +64,7 @@ impl ModelGraph {
             let node_type = NodeType::find(design_node.id())?;
             let params: Params = design_node
                 .params()
-                .iter()
-                .map(|(param, parameter)| (*param, parameter.default_data().clone()))
-                .collect();
+                .clone();
 
             // collect input widths, checking them against the node's input ports
             let input_sizes: HashMap<Uuid, usize> = incoming
@@ -88,16 +89,33 @@ impl ModelGraph {
                 let width = match *output.size() {
 
                     // input nodes only know their width once created, so measure the first sample row
-                    0 => {
+                    0 if model_node.as_input_node().is_some() => {
                         let input = model_node
                             .as_input_node()
-                            .with_context(|| format!("output port \"{}\" of a {} node has no known width", output.display_name(), node_type.display_name))?;
+                            .context("input node stopped being an input node")?;
                         let column_idx = sample_data.column_idx(input.input_name())?;
                         let row = sample_data
                             .iter()
                             .next()
                             .context("no sample data to measure the input width from")?;
                         input.encode_inputs(&row[column_idx])?.len()
+                    }
+
+                    // other nodes only know their width once created, so measure a row of zeros
+                    0 => {
+                        let zeros: HashMap<Uuid, Array2<f32>> = input_sizes
+                            .iter()
+                            .map(|(port, width)| (*port, Array2::zeros((1, *width))))
+                            .collect();
+                        let views: HashMap<Uuid, ArrayView2<f32>> = zeros
+                            .iter()
+                            .map(|(port, values)| (*port, values.view()))
+                            .collect();
+                        model_node
+                            .forward(&views)?
+                            .get(&port)
+                            .map(|values| values.ncols())
+                            .with_context(|| format!("output port \"{}\" of a {} node has no known width", output.display_name(), node_type.display_name))?
                     }
                     width => width
                 };
@@ -231,7 +249,8 @@ impl ModelGraph {
     /// `state` holds the gradients each node has received so far, keyed by node then output
     /// port.  Nodes whose linked outputs all have gradients run their backward, adding to their
     /// gradient totals and queueing their input gradients as the next actions.  `trace` is the
-    /// `(inputs, outputs)` each node recorded in the forward pass.
+    /// `(inputs, outputs)` each node recorded in the forward pass.  Gradients reaching input nodes
+    /// are dropped, as input nodes learn nothing.
     pub fn backward_pass(
         &mut self,
         trace: &ForwardTrace,
@@ -248,6 +267,10 @@ impl ModelGraph {
                     .find(|(_, link)| **link == (to, to_port))
                     .map(|(from_port, _)| (*from, *from_port)))
                 else { continue };
+
+            // input nodes read data sheet rows and learn nothing, so gradients stop there
+            if self.0.nodes.get(&from).is_some_and(|node| node.as_input_node().is_some()) { continue }
+
             let gradients = state
                 .entry(from)
                 .or_default();
@@ -305,11 +328,13 @@ impl ModelGraph {
     /// Runs a forward pass on `inputs`, compares what reaches each output node against its
     /// column in `targets`, and passes the gradients back to every node's gradient totals.  Both
     /// are keyed by column name.  Call each node's `training_step` afterwards to apply the totals.
+    ///
+    /// Returns the row's loss, half the summed squared miss of every output node's predictions.
     pub fn backward(
         &mut self,
         inputs: &HashMap<String, DataStorage>,
         targets: &HashMap<String, DataStorage>
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<f32> {
         // encode the row through every input node, queueing it on each linked output port
         let mut action_queue = LinkedList::new();
         for (&id, node) in &self.0.nodes {
@@ -339,6 +364,7 @@ impl ModelGraph {
             .filter(|(_, node)| node.as_output_node().is_some())
             .map(|(id, _)| *id)
             .collect();
+        let mut loss = 0.0;
         for id in output_ids {
             let (inputs, outputs) = trace
                 .get(&id)
@@ -357,6 +383,10 @@ impl ModelGraph {
                 .iter()
                 .map(|(port, values)| (*port, values - &target))
                 .collect();
+            loss += gradients
+                .values()
+                .map(|miss| 0.5 * miss.mapv(|value| value * value).sum())
+                .sum::<f32>();
 
             let input_views: HashMap<Uuid, ArrayView2<f32>> = inputs
                 .iter()
@@ -384,6 +414,116 @@ impl ModelGraph {
             self.backward_pass(&trace, &mut backward_state, &mut action_queue)?;
         }
 
-        Ok(())
+        Ok(loss)
+    }
+
+    /// Trains on every row of `data` once, in a random order, stepping every node after each
+    /// batch of `batch_size` rows.  Returns the average loss per row, see `backward`.
+    pub fn train_epoch(&mut self, data: &DataSheet, learning_rate: f32, batch_size: usize) -> anyhow::Result<f32> {
+        anyhow::ensure!(batch_size > 0, "batch size must be at least 1");
+
+        // split every row into its input and target values, keyed by column name
+        let roles: HashMap<&String, Role> = data
+            .schema()
+            .iter()
+            .map(|(name, (_, role))| (name, *role))
+            .collect();
+        let mut rows = Vec::new();
+        for row in data.iter() {
+            let mut inputs = HashMap::default();
+            let mut targets = HashMap::default();
+            for (idx, value) in row.iter().enumerate() {
+                let name = data.column_name(idx)?;
+                match roles.get(&name) {
+                    Some(Role::Input) => { inputs.insert(name, value.clone()); }
+                    Some(Role::Output) => { targets.insert(name, value.clone()); }
+                    None => anyhow::bail!("column {name} is not in the schema")
+                }
+            }
+            rows.push((inputs, targets));
+        }
+        anyhow::ensure!(!rows.is_empty(), "no rows to train on");
+        rows.shuffle(&mut rand::thread_rng());
+
+        // pass every batch back, then step every node against its gradient totals
+        let mut total_loss = 0.0;
+        for batch in rows.chunks(batch_size) {
+            for (inputs, targets) in batch {
+                total_loss += self.backward(inputs, targets)?;
+            }
+            for node in self.0.nodes.values_mut() {
+                node.training_step(learning_rate, batch.len() as f32)?;
+            }
+        }
+
+        Ok(total_loss / rows.len() as f32)
+    }
+
+    /// Scores how well this model predicts each output column of `data`'s rows: the accuracy of
+    /// enum columns, and the mean absolute error in the column's units of numeric ones.  Columns
+    /// are listed by name.
+    pub fn evaluate(&self, data: &DataSheet) -> anyhow::Result<Evaluation> {
+        let columns: HashMap<&String, (DataType, Role)> = data
+            .schema()
+            .iter()
+            .map(|(name, column)| (name, *column))
+            .collect();
+
+        // add up every output column's hits or misses over the rows
+        let mut totals: HashMap<String, (DataType, f32)> = HashMap::default();
+        let mut rows = 0;
+        for row in data.iter() {
+            let mut inputs = HashMap::default();
+            let mut targets = HashMap::default();
+            for (idx, value) in row.iter().enumerate() {
+                let name = data.column_name(idx)?;
+                match columns.get(&name) {
+                    Some((_, Role::Input)) => { inputs.insert(name, value.clone()); }
+                    Some((_, Role::Output)) => { targets.insert(name, value.clone()); }
+                    None => anyhow::bail!("column {name} is not in the schema")
+                }
+            }
+
+            for (id, prediction) in self.forward(&inputs)? {
+                let name = self.0.nodes
+                    .get(&id)
+                    .and_then(|node| node.as_output_node())
+                    .with_context(|| format!("output node {id} is not in the graph"))?
+                    .output_name()
+                    .to_string();
+                let target = targets
+                    .get(&name)
+                    .with_context(|| format!("no target for output column {name}"))?;
+                let (data_type, _) = columns
+                    .get(&name)
+                    .with_context(|| format!("column {name} is not in the schema"))?;
+                let score = match (prediction, target) {
+                    (DataStorage::Enum(predicted), DataStorage::Enum(expected)) => if predicted == *expected { 1.0 } else { 0.0 },
+                    (DataStorage::Decimal(predicted), DataStorage::Decimal(expected)) => (predicted - expected).abs(),
+                    (DataStorage::Integer(predicted), DataStorage::Integer(expected)) => (predicted - expected).abs() as f32,
+                    (prediction, target) => anyhow::bail!("cannot score {prediction:?} against {target:?} for column {name}")
+                };
+                totals
+                    .entry(name)
+                    .or_insert((*data_type, 0.0))
+                    .1 += score;
+            }
+            rows += 1;
+        }
+        anyhow::ensure!(rows > 0, "no rows to evaluate");
+
+        // average every column's total, listed by name
+        let mut scores: Vec<(String, (DataType, f32))> = totals
+            .into_iter()
+            .collect();
+        scores.sort_by(|a, b| a.0.cmp(&b.0));
+        let scores = scores
+            .into_iter()
+            .map(|(column, (data_type, total))| match data_type {
+                DataType::Enum => ColumnScore::Accuracy { column, accuracy: total / rows as f32 },
+                _ => ColumnScore::MeanAbsoluteError { column, error: total / rows as f32 }
+            })
+            .collect();
+        Ok(Evaluation::new(scores))
     }
 }
