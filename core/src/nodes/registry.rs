@@ -1,4 +1,5 @@
 use ahash::HashMap;
+use uuid::Uuid;
 
 use crate::{data::DataSheet, nodes::{AvailableInput, AvailableOutput, Parameter, ModelNode, ModelNodeConstructor, Params}};
 
@@ -18,20 +19,20 @@ use crate::{data::DataSheet, nodes::{AvailableInput, AvailableOutput, Parameter,
 /// * create: The node type's `ModelNodeConstructor::new`, boxed as a `dyn ModelNode`.
 #[derive(Debug)]
 pub struct NodeType {
-    pub name: &'static str,
+    pub id: Uuid,
     pub display_name: &'static str,
-    pub available_params: fn() -> HashMap<&'static str, Parameter>,
-    pub inputs: fn(&Params) -> anyhow::Result<HashMap<&'static str, AvailableInput>>,
-    pub outputs: fn(&Params, &HashMap<&'static str, usize>) -> anyhow::Result<HashMap<&'static str, AvailableOutput>>,
-    pub create: fn(&DataSheet, &Params, &HashMap<&'static str, usize>) -> anyhow::Result<Box<dyn ModelNode>>
+    pub available_params: fn() -> HashMap<Uuid, Parameter>,
+    pub inputs: fn(&Params) -> anyhow::Result<HashMap<Uuid, AvailableInput>>,
+    pub outputs: fn(&Params, &HashMap<Uuid, usize>) -> anyhow::Result<HashMap<Uuid, AvailableOutput>>,
+    pub create: fn(&DataSheet, &Params, &HashMap<Uuid, usize>) -> anyhow::Result<Box<dyn ModelNode>>
 }
 
 impl NodeType {
     /// Lists node type `T` under the stable ID `name`, which must match its typetag name, shown
     /// to users as `display_name`.
-    pub const fn of<T: ModelNodeConstructor + 'static>(name: &'static str, display_name: &'static str) -> Self {
+    pub const fn of<T: ModelNodeConstructor + 'static>(id: Uuid, display_name: &'static str) -> Self {
         Self {
-            name,
+            id,
             display_name,
             available_params: T::available_params,
             inputs: T::inputs,
@@ -39,28 +40,28 @@ impl NodeType {
             create: |sample_data, params, prev_layer_sizes| Ok(Box::new(T::new(sample_data, params, prev_layer_sizes)?))
         }
     }
+
+    /// Every registered node type, sorted by display name so menus list them in a stable order.
+    pub fn all() -> Vec<&'static NodeType> {
+        let mut types = inventory::iter::<NodeType>
+            .into_iter()
+            .collect::<Vec<_>>();
+        types.sort_by_key(|node_type| (node_type.display_name, node_type.id));
+        types
+    }
+
+    /// The node type registered under the stable ID `name`.
+    ///
+    /// # Errors
+    /// * No node type, or more than one, is registered as `name`.
+    pub fn find(id: Uuid) -> anyhow::Result<&'static NodeType> {
+        let mut matches = inventory::iter::<NodeType>
+            .into_iter()
+            .filter(|node_type| node_type.id == id);
+        let Some(found) = matches.next() else { anyhow::bail!("no node type named {id}") };
+        anyhow::ensure!(matches.next().is_none(), "more than one node type is registered as {id}");
+        Ok(found)
+    }
 }
 
 inventory::collect!(NodeType);
-
-/// Every registered node type, sorted by display name so menus list them in a stable order.
-pub fn node_types() -> Vec<&'static NodeType> {
-    let mut types = inventory::iter::<NodeType>
-        .into_iter()
-        .collect::<Vec<_>>();
-    types.sort_by_key(|node_type| (node_type.display_name, node_type.name));
-    types
-}
-
-/// The node type registered under the stable ID `name`.
-///
-/// # Errors
-/// * No node type, or more than one, is registered as `name`.
-pub fn find_node_type(name: &str) -> anyhow::Result<&'static NodeType> {
-    let mut matches = inventory::iter::<NodeType>
-        .into_iter()
-        .filter(|node_type| node_type.name == name);
-    let Some(found) = matches.next() else { anyhow::bail!("no node type named {name}") };
-    anyhow::ensure!(matches.next().is_none(), "more than one node type is registered as {name}");
-    Ok(found)
-}

@@ -3,7 +3,13 @@ use std::hash::Hash;
 use ahash::{HashSet, HashMap};
 use anyhow::Context;
 use derive_more::{Deref, DerefMut};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+use crate::nodes::ModelNode;
+
+pub mod design;
+pub mod model;
 
 /// A basic graph directional cyclic graph implementation to allow nodes
 /// to pass information through graphs to produce some outputs.
@@ -12,15 +18,15 @@ use uuid::Uuid;
 ///     * Note: If graphs only have one possible type of node, they may all
 ///             return the same graph node type ID.
 /// Generic I: How are input and output slots of nodes identified.
-#[derive(Default, Clone)]
+#[derive(Default, Serialize, Deserialize, Clone)]
 pub struct Graph<T: Clone + GraphNodeTypeId, I: Clone + Eq + Hash> {
     pub nodes: HashMap<Uuid, Node<T, I>>,
-    pub type_lookup: HashMap<&'static str, HashSet<Uuid>>
+    pub type_lookup: HashMap<Uuid, HashSet<Uuid>>
 }
 
 /// An internal node used for `GraphNode`.  Stores the nodes data (T), and
 /// its outgoing links.
-#[derive(Clone, Deref, DerefMut)]
+#[derive(Clone, Deref, DerefMut, Serialize, Deserialize)]
 pub struct Node<T: Clone + GraphNodeTypeId, I: Clone + Eq + Hash> {
     #[deref] #[deref_mut]
     data: T,
@@ -29,17 +35,16 @@ pub struct Node<T: Clone + GraphNodeTypeId, I: Clone + Eq + Hash> {
 
 /// Trait to identify a types graph type ID.  Must be the same between runs.
 pub trait GraphNodeType {
-    fn type_id() -> &'static str;
+    fn type_id() -> Uuid;
 }
 
 /// Trait to identify a types graph type ID for different nodes data.  Must
 /// be the same between runs.
 pub trait GraphNodeTypeId {
-    fn get_type_id(&self) -> &'static str;
+    fn get_type_id(&self) -> Uuid;
 }
 
 impl <T: Clone + GraphNodeTypeId, I: Clone + Eq + Hash> Graph<T, I> {
-
     /// Get the content of a node of type T immutably using its ID.
     pub fn get(&self, id: Uuid) -> Option<&T> {
         self.nodes.get(&id).map(|a| &a.data)
@@ -52,7 +57,7 @@ impl <T: Clone + GraphNodeTypeId, I: Clone + Eq + Hash> Graph<T, I> {
 
     /// Returns all nodes that are of the given type of G.
     pub fn all_of_type<G: GraphNodeType>(&self) -> impl Iterator<Item = &T> {
-        self.type_lookup.get(G::type_id())
+        self.type_lookup.get(&G::type_id())
             .into_iter()
             .flatten()
             .map(|id| &self.nodes[id].data)
@@ -60,7 +65,7 @@ impl <T: Clone + GraphNodeTypeId, I: Clone + Eq + Hash> Graph<T, I> {
 
     /// Returns all nodes that are of the given type of G.
     pub fn all_of_type_mut<G: GraphNodeType>(&mut self) -> impl Iterator<Item = &mut T> {
-        let ids = self.type_lookup.get(G::type_id());
+        let ids = self.type_lookup.get(&G::type_id());
         self.nodes
             .iter_mut()
             .filter(move |(id, _)| ids.is_some_and(|set| set.contains(*id)))
@@ -117,4 +122,8 @@ impl <T: Clone + GraphNodeTypeId, I: Clone + Eq + Hash> Graph<T, I> {
 
         Ok(())
     }
+}
+
+impl <T: GraphNodeTypeId + ?Sized> GraphNodeTypeId for Box<T> {
+    fn get_type_id(&self) -> Uuid { (**self).get_type_id() }
 }

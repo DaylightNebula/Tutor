@@ -4,6 +4,7 @@ use ahash::HashMap;
 use derive_more::Constructor;
 use getset::Getters;
 use ndarray::{Array2, ArrayView2};
+use uuid::Uuid;
 
 use crate::{data::{DataSheet, DataStorage}, graph::{GraphNodeTypeId, GraphNodeType}, nodes::{inputs::InputNode, outputs::OutputNode}};
 
@@ -66,33 +67,33 @@ pub struct AvailableOutput {
 }
 
 /// A node's settings, keyed by param name.
-pub type Params = HashMap<&'static str, DataStorage>;
+pub type Params = HashMap<Uuid, DataStorage>;
 
 /// Lists a node type's settings and ports and creates nodes of it, used by
 /// [`NodeType`](registry::NodeType) so a [`GraphDesigner`](crate::graph::designer::GraphDesigner)
 /// can offer, check, and build the node type without knowing it.
 pub trait ModelNodeConstructor: GraphNodeType + ModelNode {
     /// Every setting the node type takes, keyed by param name.
-    fn available_params() -> HashMap<&'static str, Parameter>;
+    fn available_params() -> HashMap<Uuid, Parameter>;
 
     /// Every input port a node with `params` has, keyed by port name.
     fn inputs(
-        params: &HashMap<&'static str, DataStorage>
-    ) -> anyhow::Result<HashMap<&'static str, AvailableInput>>;
+        params: &HashMap<Uuid, DataStorage>
+    ) -> anyhow::Result<HashMap<Uuid, AvailableInput>>;
 
     /// Every output port a node with `params` has, keyed by port name, sized from the widths
     /// of the output ports feeding its input ports.
     fn outputs(
-        params:& HashMap<&'static str, DataStorage>,
-        input_layer_sizes: &HashMap<&'static str, usize>
-    ) -> anyhow::Result<HashMap<&'static str, AvailableOutput>>;
+        params: &HashMap<Uuid, DataStorage>,
+        input_layer_sizes: &HashMap<Uuid, usize>
+    ) -> anyhow::Result<HashMap<Uuid, AvailableOutput>>;
 
     /// Creates a node from its params, fitted to the sample data and sized from the widths of
     /// the output ports feeding its input ports.
     fn new(
         sample_data: &DataSheet,
-        params: &HashMap<&'static str, DataStorage>,
-        input_layer_sizes: &HashMap<&'static str, usize>
+        params: &HashMap<Uuid, DataStorage>,
+        input_layer_sizes: &HashMap<Uuid, usize>
     ) -> anyhow::Result<Self> where Self: Sized;
 }
 
@@ -104,18 +105,18 @@ pub trait ModelNode: GraphNodeTypeId + Debug + Send {
     /// Runs a batch through the node, giving every output port's array keyed by port.
     fn forward(
         &self,
-        inputs: &HashMap<&'static str, ArrayView2<f32>>
-    ) -> anyhow::Result<HashMap<&'static str, Array2<f32>>>;
+        inputs: &HashMap<Uuid, ArrayView2<f32>>
+    ) -> anyhow::Result<HashMap<Uuid, Array2<f32>>>;
 
     /// Adds the batch's gradients to any running totals and gives dLoss/dInput for every input
     /// port, keyed by port.  `inputs` and `outputs` are those of the forward pass, and
     /// `output_gradient` holds dLoss/dOutput for every output port.
     fn backward(
         &mut self,
-        inputs: &HashMap<&'static str, ArrayView2<f32>>,
-        outputs: &HashMap<&'static str, ArrayView2<f32>>,
-        output_gradient: &HashMap<&'static str, ArrayView2<f32>>
-    ) -> anyhow::Result<HashMap<&'static str, Array2<f32>>>;
+        inputs: &HashMap<Uuid, ArrayView2<f32>>,
+        outputs: &HashMap<Uuid, ArrayView2<f32>>,
+        output_gradient: &HashMap<Uuid, ArrayView2<f32>>
+    ) -> anyhow::Result<HashMap<Uuid, Array2<f32>>>;
 
     /// Steps any learned values against the gradient totals at the end of a batch of `n` rows.
     /// Does nothing by default.
@@ -127,9 +128,17 @@ pub trait ModelNode: GraphNodeTypeId + Debug + Send {
         Ok(())
     }
 
+    fn clone_box(&self) -> Box<dyn ModelNode>;
+
     /// This node as an [`InputNode`] if it reads data sheet rows, `None` by default.
     fn as_input_node(&self) -> Option<&dyn InputNode> { None }
 
     /// This node as an [`OutputNode`] if it predicts data sheet columns, `None` by default.
     fn as_output_node(&self) -> Option<&dyn OutputNode> { None }
+}
+
+impl Clone for Box<dyn ModelNode> {
+    fn clone(&self) -> Self {
+        self.clone_box()
+    }
 }

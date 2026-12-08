@@ -5,6 +5,7 @@ use ndarray::{Array1, Array2, ArrayView2, Axis};
 use ndarray_rand::RandomExt;
 use rand::distributions::Uniform;
 use serde::{Deserialize, Serialize};
+use uuid::{Uuid, uuid};
 
 use crate::{
     data::{DataSheet, DataStorage}, graph::{GraphNodeTypeId, GraphNodeType}, nodes::{
@@ -12,11 +13,11 @@ use crate::{
     }
 };
 
-const NAME: &str = "Weights";
-const INPUT: &str = "weights_input";
-const OUTPUT: &str = "outputs_input";
-const DEPTH_PARAM: &str = "depth";
-const WEIGHT_DECAY_PARAM: &str = "weight_decay";
+const ID: Uuid                   = uuid!("01a24e67-5182-7680-b024-c9fc0f9a256b");
+const INPUT: Uuid                = uuid!("0472c1e5-3cf7-4e0b-b131-f138de90da2a");
+const OUTPUT: Uuid               = uuid!("6643c8cb-5ae0-4d5d-970e-2940c7dd9379");
+const DEPTH_PARAM: Uuid          = uuid!("8603e57c-9089-461f-a2ef-db84620aaf00");
+const WEIGHT_DECAY_PARAM: Uuid   = uuid!("48033355-fc24-4fb6-b794-178819c0acfe");
 
 #[derive(Clone, Debug, Getters, CopyGetters, Serialize, Deserialize)]
 pub struct WeightsNode {
@@ -39,15 +40,15 @@ pub struct WeightsTrainingInfo {
     gradient_biases: Array1<f32>
 }
 
-inventory::submit! { NodeType::of::<WeightsNode>("Weights", "Weights") }
+inventory::submit! { NodeType::of::<WeightsNode>(ID, "Weights") }
 
 impl GraphNodeType for WeightsNode {
-    fn type_id() -> &'static str { NAME }
+    fn type_id() -> Uuid { ID }
 }
 
 impl ModelNodeConstructor for WeightsNode {
     /// The number of outputs and the weight decay strength.
-    fn available_params() -> HashMap<&'static str, Parameter> {
+    fn available_params() -> HashMap<Uuid, Parameter> {
         [
             (DEPTH_PARAM, Parameter::new("Depth".to_string(), DataStorage::Integer(1))),
             (WEIGHT_DECAY_PARAM, Parameter::new("Weight Decay".to_string(), DataStorage::Decimal(0.0)))
@@ -55,13 +56,13 @@ impl ModelNodeConstructor for WeightsNode {
     }
 
     /// One input port, as wide as whatever feeds it.
-    fn inputs(_params: &Params) -> anyhow::Result<HashMap<&'static str, AvailableInput>> {
+    fn inputs(_params: &Params) -> anyhow::Result<HashMap<Uuid, AvailableInput>> {
         Ok([(INPUT, AvailableInput::new("Input".to_string(), InputSize::Inherited))].into_iter().collect())
     }
 
     /// One output port, `depth` wide.
-    fn outputs(params: &Params, _prev_layer_sizes: &HashMap<&'static str, usize>) -> anyhow::Result<HashMap<&'static str, AvailableOutput>> {
-        let DataStorage::Integer(depth) = params.get(DEPTH_PARAM)
+    fn outputs(params: &Params, _prev_layer_sizes: &HashMap<Uuid, usize>) -> anyhow::Result<HashMap<Uuid, AvailableOutput>> {
+        let DataStorage::Integer(depth) = params.get(&DEPTH_PARAM)
             .context("Missing depth param")?
             else { anyhow::bail!("Depth parameter invalid type") };
         let depth = *depth as usize;
@@ -74,13 +75,13 @@ impl ModelNodeConstructor for WeightsNode {
     fn new(
         _sample_data: &DataSheet,
         params: &Params,
-        input_layer_sizes: &HashMap<&'static str, usize>
+        input_layer_sizes: &HashMap<Uuid, usize>
     ) -> anyhow::Result<Self> {
         // load critical parameters
-        let DataStorage::Decimal(weight_decay) = params.get(WEIGHT_DECAY_PARAM)
+        let DataStorage::Decimal(weight_decay) = params.get(&WEIGHT_DECAY_PARAM)
             .context("Missing weight decay param")?
             else { anyhow::bail!("Weight decay parameter invalid type") };
-        let DataStorage::Integer(depth) = params.get(DEPTH_PARAM)
+        let DataStorage::Integer(depth) = params.get(&DEPTH_PARAM)
             .context("Missing depth param")?
             else { anyhow::bail!("Depth parameter invalid type") };
 
@@ -90,7 +91,7 @@ impl ModelNodeConstructor for WeightsNode {
         if depth >= 1 { anyhow::bail!("Depth must be 1 or greater") }
 
         // generate initial weights and biases via randomness
-        let input_count = *input_layer_sizes.get(INPUT).context("Input size missing")?;
+        let input_count = *input_layer_sizes.get(&INPUT).context("Input size missing")?;
         let scale = (2.0 / input_count as f32).sqrt();
         let weights = Array2::random((input_count, depth), Uniform::new(-scale, scale));
         let biases = Array1::zeros(depth);
@@ -105,14 +106,14 @@ impl ModelNodeConstructor for WeightsNode {
 }
 
 impl GraphNodeTypeId for WeightsNode {
-    fn get_type_id(&self) -> &'static str { NAME }
+    fn get_type_id(&self) -> Uuid { ID }
 }
 
 #[typetag::serde(name = "Weights")]
 impl ModelNode for WeightsNode {
     /// Weighted sum of the input port plus the biases.
-    fn forward(&self, inputs: &HashMap<&'static str, ArrayView2<f32>>) -> anyhow::Result<HashMap<&'static str, Array2<f32>>> {
-        let inputs = inputs.get(INPUT).context("Missing inputs")?;
+    fn forward(&self, inputs: &HashMap<Uuid, ArrayView2<f32>>) -> anyhow::Result<HashMap<Uuid, Array2<f32>>> {
+        let inputs = inputs.get(&INPUT).context("Missing inputs")?;
 
         let result = inputs.dot(&self.weights) + &self.biases;
         Ok([(OUTPUT, result)].into_iter().collect())
@@ -121,12 +122,12 @@ impl ModelNode for WeightsNode {
     /// Adds the batch's gradients to the running totals and gives the input port's gradient.
     fn backward(
         &mut self,
-        inputs: &HashMap<&'static str, ArrayView2<f32>>,
-        _outputs: &HashMap<&'static str, ArrayView2<f32>>,
-        output_gradients: &HashMap<&'static str, ArrayView2<f32>>
-    ) -> anyhow::Result<HashMap<&'static str, Array2<f32>>> {
-        let inputs = inputs.get(INPUT).context("Missing inputs")?;
-        let output_gradients = output_gradients.get(OUTPUT).context("Missing output gradients")?;
+        inputs: &HashMap<Uuid, ArrayView2<f32>>,
+        _outputs: &HashMap<Uuid, ArrayView2<f32>>,
+        output_gradients: &HashMap<Uuid, ArrayView2<f32>>
+    ) -> anyhow::Result<HashMap<Uuid, Array2<f32>>> {
+        let inputs = inputs.get(&INPUT).context("Missing inputs")?;
+        let output_gradients = output_gradients.get(&OUTPUT).context("Missing output gradients")?;
 
         let training_info = self.training_info
             .get_or_insert_with(|| WeightsTrainingInfo {
@@ -157,5 +158,9 @@ impl ModelNode for WeightsNode {
         training_info.gradient_biases.fill(0.0);
 
         Ok(())
+    }
+
+    fn clone_box(&self) -> Box<dyn ModelNode> {
+        Box::new(self.clone())
     }
 }

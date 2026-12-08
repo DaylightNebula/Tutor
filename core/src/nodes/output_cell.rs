@@ -3,6 +3,7 @@ use anyhow::Context;
 use getset::Getters;
 use ndarray::{Array2, ArrayView2};
 use serde::{Deserialize, Serialize};
+use uuid::{Uuid, uuid};
 
 use crate::{
     data::{DataConverter, DataSheet, DataStorage, DataType}, graph::{GraphNodeTypeId, GraphNodeType}, nodes::{
@@ -23,10 +24,11 @@ pub struct OutputColumnNode {
     converter: DataConverter
 }
 
-const NAME: &str = "OutputCell";
-const COLUMN_PARAM: &str = "column";
-const INPUT: &str = "output_cell_input";
-const DATA_TYPE_PARAM: &str = "data_type";
+const ID: Uuid                = uuid!("01a24e66-6552-71ee-b803-ce735b0f63b4");
+const INPUT: Uuid             = uuid!("7141749d-ad9b-43ba-937c-b5f5952d4c59");
+const OUTPUT: Uuid            = uuid!("5d6b0c3e-8f2a-4e71-9a4c-2b7e1f9d3a68");
+const COLUMN_PARAM: Uuid      = uuid!("149d22d7-fbfc-4ff3-9ce1-e4989e2d9b68");
+const DATA_TYPE_PARAM: Uuid   = uuid!("32338875-5262-4d81-af05-ce9951e37544");
 
 const DATA_TYPES: [(DataType, &str); 4] = [
     (DataType::Decimal, "Decimal"),
@@ -35,14 +37,14 @@ const DATA_TYPES: [(DataType, &str); 4] = [
     (DataType::ColorHex, "ColorHex")
 ];
 
-inventory::submit! { NodeType::of::<OutputColumnNode>(NAME, "Output Cell") }
+inventory::submit! { NodeType::of::<OutputColumnNode>(ID, "Output Cell") }
 
 impl GraphNodeType for OutputColumnNode {
-    fn type_id() -> &'static str { NAME }
+    fn type_id() -> Uuid { ID }
 }
 
 impl ModelNodeConstructor for OutputColumnNode {    /// The name and data type of the column to predict.
-    fn available_params() -> HashMap<&'static str, Parameter> {
+    fn available_params() -> HashMap<Uuid, Parameter> {
         [
             (COLUMN_PARAM, Parameter::new("Column".to_string(), DataStorage::Enum(String::new()))),
             (DATA_TYPE_PARAM, Parameter::new("Data Type".to_string(), DataStorage::Enum("Decimal".into())))
@@ -50,16 +52,17 @@ impl ModelNodeConstructor for OutputColumnNode {    /// The name and data type o
     }
 
     /// One input port of raw scores, as wide as whatever feeds it.
-    fn inputs(_params: &Params) -> anyhow::Result<HashMap<&'static str, AvailableInput>> {
+    fn inputs(_params: &Params) -> anyhow::Result<HashMap<Uuid, AvailableInput>> {
         Ok([(INPUT, AvailableInput::new("Scores".to_string(), InputSize::Inherited))].into_iter().collect())
     }
 
-    /// One output port, as wide as the input port.
+    /// One output port of predictions, as wide as the input port.
     fn outputs(
         _params: &Params,
-        _inputs_layer_sizes: &HashMap<&'static str, usize>
-    ) -> anyhow::Result<HashMap<&'static str, AvailableOutput>> {
-        Ok(HashMap::default())
+        inputs_layer_sizes: &HashMap<Uuid, usize>
+    ) -> anyhow::Result<HashMap<Uuid, AvailableOutput>> {
+        let width = *inputs_layer_sizes.get(&INPUT).context("No input provided")?;
+        Ok([(OUTPUT, AvailableOutput::new("Predictions".to_string(), width))].into_iter().collect())
     }
 
     /// Fits a converter to the named output column of `sample_data`, failing if the input port
@@ -67,11 +70,11 @@ impl ModelNodeConstructor for OutputColumnNode {    /// The name and data type o
     fn new(
         sample_data: &DataSheet,
         params: &Params,
-        _input_layer_sizes: &HashMap<&'static str, usize>
+        _input_layer_sizes: &HashMap<Uuid, usize>
     ) -> anyhow::Result<Self> {
-        let DataStorage::Enum(name) = params.get(COLUMN_PARAM).context("Column Name Param Missing")?
+        let DataStorage::Enum(name) = params.get(&COLUMN_PARAM).context("Column Name Param Missing")?
             else { anyhow::bail!("the {COLUMN_PARAM} param must be a column name") };
-        let DataStorage::Enum(data_type) = params.get(DATA_TYPE_PARAM).context("Data Type Param Missing")?
+        let DataStorage::Enum(data_type) = params.get(&DATA_TYPE_PARAM).context("Data Type Param Missing")?
             else { anyhow::bail!("the {DATA_TYPE_PARAM} param must be a data type name") };
 
         let data_type = DATA_TYPES.iter()
@@ -96,27 +99,48 @@ impl ModelNodeConstructor for OutputColumnNode {    /// The name and data type o
 }
 
 impl GraphNodeTypeId for OutputColumnNode {
-    fn get_type_id(&self) -> &'static str { NAME }
+    fn get_type_id(&self) -> Uuid { ID }
 }
 
 #[typetag::serde(name = "OutputColumn")]
 impl ModelNode for OutputColumnNode {
     /// Applies a softmax to the scores of an enum column, numeric scores pass through.
-    fn forward(&self, _inputs: &HashMap<&'static str, ArrayView2<f32>>) -> anyhow::Result<HashMap<&'static str, Array2<f32>>> {
-        Ok(HashMap::default())
+    fn forward(&self, inputs: &HashMap<Uuid, ArrayView2<f32>>) -> anyhow::Result<HashMap<Uuid, Array2<f32>>> {
+        let scores = inputs.get(&INPUT).context("No input provided for output forward pass")?;
+        let predictions = match self.converter {
+
+            // softmax each row, shifted by the row's max so large scores cannot overflow
+            DataConverter::Enum { .. } => {
+                let mut predictions = scores.to_owned();
+                for mut row in predictions.rows_mut() {
+                    let max = row.fold(f32::NEG_INFINITY, |max, score| max.max(*score));
+                    row.mapv_inplace(|score| (score - max).exp());
+                    let total = row.sum();
+                    row /= total;
+                }
+                predictions
+            }
+            _ => scores.to_owned()
+        };
+        Ok([(OUTPUT, predictions)].into_iter().collect())
     }
 
-    /// Passes the gradients from `output_loss` back unchanged.
+    /// Passes the gradient back unchanged.  For enum columns the gradient given is
+    /// `softmax - target`, which is already the cross-entropy gradient of the raw scores.
     fn backward(
         &mut self,
-        _inputs: &HashMap<&'static str, ArrayView2<f32>>,
-        _outputs: &HashMap<&'static str, ArrayView2<f32>>,
-        output_gradient: &HashMap<&'static str, ArrayView2<f32>>
-    ) -> anyhow::Result<HashMap<&'static str, Array2<f32>>> {
-        let input_gradients = output_gradient.get(INPUT)
+        _inputs: &HashMap<Uuid, ArrayView2<f32>>,
+        _outputs: &HashMap<Uuid, ArrayView2<f32>>,
+        output_gradient: &HashMap<Uuid, ArrayView2<f32>>
+    ) -> anyhow::Result<HashMap<Uuid, Array2<f32>>> {
+        let input_gradients = output_gradient.get(&OUTPUT)
             .context("No output provided for output backward pass")?
             .to_owned();
         Ok([(INPUT, input_gradients)].into_iter().collect())
+    }
+
+    fn clone_box(&self) -> Box<dyn ModelNode> {
+        Box::new(self.clone())
     }
 
     fn as_output_node(&self) -> Option<&dyn OutputNode> { Some(self) }
