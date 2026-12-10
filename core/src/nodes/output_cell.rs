@@ -24,7 +24,7 @@ pub struct OutputColumnNode {
     converter: DataConverter
 }
 
-const ID: Uuid                = uuid!("01a24e66-6552-71ee-b803-ce735b0f63b4");
+pub const ID: Uuid                = uuid!("01a24e66-6552-71ee-b803-ce735b0f63b4");
 pub const INPUT: Uuid             = uuid!("7141749d-ad9b-43ba-937c-b5f5952d4c59");
 pub const OUTPUT: Uuid            = uuid!("5d6b0c3e-8f2a-4e71-9a4c-2b7e1f9d3a68");
 pub const COLUMN_PARAM: Uuid      = uuid!("149d22d7-fbfc-4ff3-9ce1-e4989e2d9b68");

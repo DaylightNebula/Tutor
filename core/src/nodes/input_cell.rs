@@ -11,7 +11,7 @@ use crate::{
     }
 };
 
-const ID: Uuid                = uuid!("01a24e60-5705-733d-846f-b850bc94b297");
+pub const ID: Uuid                = uuid!("01a24e60-5705-733d-846f-b850bc94b297");
 pub const OUTPUT: Uuid            = uuid!("e2cedb78-017b-426e-a4e3-5c851472cc1d");
 pub const COLUMN_PARAM: Uuid      = uuid!("88a05e95-c53c-4cd8-bb19-6a2df37cfc4d");
 pub const DATA_TYPE_PARAM: Uuid   = uuid!("9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20");

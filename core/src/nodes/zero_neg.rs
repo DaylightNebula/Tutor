@@ -10,7 +10,7 @@ use crate::{
     }
 };
 
-const ID: Uuid       = uuid!("01a24e67-0e46-72db-b454-116e7187b938");
+pub const ID: Uuid       = uuid!("01a24e67-0e46-72db-b454-116e7187b938");
 pub const INPUT: Uuid    = uuid!("2346d47a-a6f0-4723-8cbc-c37dba877a16");
 pub const OUTPUT: Uuid   = uuid!("99acdbbf-e36d-4748-8dcb-f4ec2f4ef7c6");
 

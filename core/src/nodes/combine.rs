@@ -10,8 +10,8 @@ use crate::{
     }
 };
 
-const ID: Uuid                = uuid!("dbd09c06-813e-4a66-9d96-0ec64ccf1893");
-const INPUT_BASE: Uuid        = uuid!("237868f0-dc98-49d4-b18f-0dee542e054e");
+pub const ID: Uuid                = uuid!("dbd09c06-813e-4a66-9d96-0ec64ccf1893");
+pub const INPUT_BASE: Uuid        = uuid!("237868f0-dc98-49d4-b18f-0dee542e054e");
 pub const OUTPUT: Uuid        = uuid!("5e88a923-e8a5-47ba-a6b3-7e2535d9184f");
 pub const COUNT_PARAM: Uuid   = uuid!("56040062-28bc-45f5-b725-0dde9dcb01a4");
 

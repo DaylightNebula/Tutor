@@ -11,10 +11,10 @@ use crate::{
     }
 };
 
-const ID: Uuid                    = uuid!("fa1a6981-512a-4e9e-ba2a-fe4f17f9edac");
-const OUTPUT_BASE: Uuid           = uuid!("8c8d76c1-9f98-4f9e-abce-ec4e89bf9643");
-const COLUMN_PARAM_BASE: Uuid     = uuid!("a132bce5-fffa-442d-a9ba-f463f23cf8dc");
-const DATA_TYPE_PARAM_BASE: Uuid  = uuid!("1a792aba-0312-4ce1-95bd-fc31866303dc");
+pub const ID: Uuid                    = uuid!("fa1a6981-512a-4e9e-ba2a-fe4f17f9edac");
+pub const OUTPUT_BASE: Uuid           = uuid!("8c8d76c1-9f98-4f9e-abce-ec4e89bf9643");
+pub const COLUMN_PARAM_BASE: Uuid     = uuid!("a132bce5-fffa-442d-a9ba-f463f23cf8dc");
+pub const DATA_TYPE_PARAM_BASE: Uuid  = uuid!("1a792aba-0312-4ce1-95bd-fc31866303dc");
 pub const INPUT: Uuid             = uuid!("433e4c8c-0353-4792-b08c-1748ba8a56a7");
 pub const COUNT_PARAM: Uuid       = uuid!("82bc1946-818c-46f7-978a-0790b3ff40d5");
 
