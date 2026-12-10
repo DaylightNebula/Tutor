@@ -1,6 +1,6 @@
 use tutor_core::{
     data::{DataSheet, DataStorage, DataType, Role, Schema},
-    graph::designer::GraphDesigner,
+    graph::design::DesignGraph,
     hgface::{self, HGDataSet, HGValidationRules}
 };
 
@@ -53,7 +53,7 @@ fn drop_missing(sheet: DataSheet) -> DataSheet {
 }
 
 /// Builds an untrained graph with a single 64 wide ReLU hidden layer.
-pub(crate) fn design_model(chain: Chain) -> anyhow::Result<GraphDesigner> {
+pub(crate) fn design_model(chain: Chain) -> anyhow::Result<DesignGraph> {
     chain
         .weights(64, 3e-3)?
         .relu()?

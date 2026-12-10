@@ -4,12 +4,12 @@ use anyhow::Context;
 use eframe::egui::{self, Color32, color_picker};
 use tutor_core::{
     data::{DataConverter, DataSheet, DataStorage, DataType, Role},
-    graph::model::GraphModel
+    graph::model::ModelGraph
 };
 
 /// Opens a window where the user fills in the model's input columns and presses a button to
 /// see its predicted outputs.  Fields are built from `sheet`'s columns and start at its first row.
-pub fn run(model: GraphModel, sheet: &DataSheet) -> anyhow::Result<()> {
+pub fn run(model: ModelGraph, sheet: &DataSheet) -> anyhow::Result<()> {
     let app = ExecuteApp::new(model, sheet)?;
     eframe::run_native(
         "iris graphs",
@@ -22,7 +22,7 @@ pub fn run(model: GraphModel, sheet: &DataSheet) -> anyhow::Result<()> {
 /// whose output slots are placeholders, every column's name by index, and the last prediction or
 /// error.
 struct ExecuteApp {
-    model: GraphModel,
+    model: ModelGraph,
     fields: Vec<InputField>,
     template_row: Vec<DataStorage>,
     column_names: HashMap<usize, String>,
@@ -47,7 +47,7 @@ enum FieldEditor {
 
 impl ExecuteApp {
     /// Builds the window state from the sheet's columns and first row.
-    fn new(model: GraphModel, sheet: &DataSheet) -> anyhow::Result<Self> {
+    fn new(model: ModelGraph, sheet: &DataSheet) -> anyhow::Result<Self> {
         let template_row = sheet
             .iter()
             .next()
@@ -66,15 +66,25 @@ impl ExecuteApp {
     /// Runs the model on the current inputs, naming every predicted column.
     fn predict(&self) -> anyhow::Result<Vec<(String, DataStorage)>> {
         let row = build_row(&self.template_row, &self.fields)?;
-        let mut outputs = self
-            .model
-            .predict(&row)?
+        let inputs = row
             .into_iter()
+            .enumerate()
             .map(|(idx, value)| {
                 let name = self.column_names.get(&idx).cloned().unwrap_or_else(|| format!("column {idx}"));
                 (name, value)
             })
-            .collect::<Vec<_>>();
+            .collect();
+
+        let mut outputs = Vec::new();
+        for (id, value) in self.model.forward(&inputs)? {
+            let name = self.model
+                .get(id)
+                .and_then(|node| node.as_output_node())
+                .with_context(|| format!("output node {id} is not in the model"))?
+                .output_name()
+                .to_string();
+            outputs.push((name, value));
+        }
         outputs.sort_by(|a, b| a.0.cmp(&b.0));
         Ok(outputs)
     }

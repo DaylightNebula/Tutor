@@ -2,9 +2,9 @@ use std::time::Instant;
 
 use anyhow::Context;
 use clap::{Parser, ValueEnum};
-use tutor_core::graph::{designer::GraphDesigner, model::GraphModel};
+use tutor_core::graph::model::ModelGraph;
 
-use crate::data_set::DataSet;
+use crate::data_set::{DataSet, train_to_plateau};
 
 #[cfg(test)]
 mod comparison;
@@ -37,17 +37,21 @@ async fn main() -> anyhow::Result<()> {
 
     match args.mode {
         Mode::Train => {
-            // build a graph fitted to the training rows, round tripped through json so a design
-            // that cannot be saved fails here
+            // design a graph, then convert it into a model fitted to the training rows
             let design = args
                 .data_set
                 .design_model(&train)?;
-            let mut model = GraphDesigner::deserialize(&design.serialize()?)?
-                .build(&train)
-                .context("failed to build the graph design")?;
-            model.train_until_stop_improvement(&train, 0.05, 32, 1e-4, 50)?;
-            let test_len = test.iter().count();
+            let mut model = ModelGraph::from_design_graph(&design, &train)
+                .context("failed to convert the graph design")?;
 
+            let start_time = Instant::now();
+            let (epochs, best_loss) = train_to_plateau(&mut model, &train, 0.05, 32, 1e-4, 50)?;
+            println!(
+                "Stopped at epoch {epochs}: loss plateaued at {best_loss:.4}, training took {} ms",
+                start_time.elapsed().as_millis()
+            );
+
+            let test_len = test.iter().count();
             let start_time = Instant::now();
             let evaluation = model.evaluate(&test)?;
             let duration = start_time.elapsed();
@@ -61,7 +65,7 @@ async fn main() -> anyhow::Result<()> {
 
             // save the trained model, skipped when no path is given such as for test runs
             if let Some(model_path) = args.model {
-                std::fs::write(&model_path, model.serialize()?)
+                std::fs::write(&model_path, serde_json::to_string(&model)?)
                     .with_context(|| format!("failed to write model to {model_path}"))?;
             }
         },
@@ -86,7 +90,7 @@ async fn main() -> anyhow::Result<()> {
                 .context("--model is required to execute a saved model")?;
             let saved_model = std::fs::read_to_string(&model_path)
                 .with_context(|| format!("failed to read model from {model_path}"))?;
-            let model = GraphModel::deserialize(&saved_model)
+            let model: ModelGraph = serde_json::from_str(&saved_model)
                 .with_context(|| format!("failed to load the graph model in {model_path}"))?;
 
             train.merge(test)?;

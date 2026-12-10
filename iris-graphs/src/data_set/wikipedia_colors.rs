@@ -1,6 +1,6 @@
 use tutor_core::{
     data::{DataSheet, DataType, Role, Schema},
-    graph::designer::GraphDesigner,
+    graph::design::DesignGraph,
     hgface::{self, HGDataSet, HGValidationRules}
 };
 
@@ -31,7 +31,7 @@ pub(crate) async fn load_data() -> anyhow::Result<(DataSheet, DataSheet)> {
 
 /// Builds an untrained graph with two 64 wide ReLU hidden layers from the encoded color to the
 /// hue, saturation, and lightness.
-pub(crate) fn design_model(chain: Chain) -> anyhow::Result<GraphDesigner> {
+pub(crate) fn design_model(chain: Chain) -> anyhow::Result<DesignGraph> {
     chain
         .weights(64, 1e-4)?
         .relu()?

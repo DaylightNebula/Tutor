@@ -1,39 +1,8 @@
-use serde::Deserialize;
 use tutor_core::{
-    data::{DataSheet, DataType, Role, Schema},
-    graph::designer::GraphDesigner,
-    hgface::{self, HGDataSet, HGValidationRules}
+    data::{DataSheet, DataStorage, DataType, Role, Schema}, graph::{GraphNodeType, design::{DesignGraph, DesignNode}}, hgface::{self, HGDataSet, HGValidationRules}, nodes::{combine::{self, CombineNode}, input_cell::{self, InputColumnNode}, output_cell::{self, OutputColumnNode}, weights::{self, WeightsNode}}
 };
 
 use crate::data_set::Chain;
-
-#[derive(Debug, Deserialize)]
-pub struct Flower {
-    #[serde(rename = "SepalLengthCm")]
-    pub s_length: f32,
-    #[serde(rename = "SepalWidthCm")]
-    pub s_width: f32,
-    #[serde(rename = "PetalLengthCm")]
-    pub p_length: f32,
-    #[serde(rename = "PetalWidthCm")]
-    pub p_width: f32,
-    #[serde(rename = "Species")]
-    pub species: Species
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-#[repr(usize)]
-pub enum Species {
-    Setosa = 0,
-    Versicolor = 1,
-    Virginica = 2
-}
-
-impl Flower {
-    pub fn features(&self) -> [f32; 4] {
-        [self.s_length, self.s_width, self.p_length, self.p_width]
-    }
-}
 
 pub(crate) fn schema() -> Schema {
     let mut schema = Schema::new();
@@ -58,6 +27,43 @@ pub(crate) async fn load_data() -> anyhow::Result<(DataSheet, DataSheet)> {
 
 /// Builds an untrained graph with a single weights layer from the measurements to the species
 /// scores.
-pub(crate) fn design_model(chain: Chain) -> anyhow::Result<GraphDesigner> {
-    chain.finish(1e-2)
+pub(crate) fn design_model(_chain: Chain) -> anyhow::Result<DesignGraph> {
+    let mut design = DesignGraph::new();
+
+    // join the 4 measurements into one row
+    let mut combine = DesignNode::from_type_id(CombineNode::type_id())?;
+    combine.set_param(combine::COUNT_PARAM, DataStorage::Integer(4))?;
+    let combine = design.insert(combine);
+
+    // read every measurement into its own combine input
+    let measurements = ["SepalLengthCm", "SepalWidthCm", "PetalLengthCm", "PetalWidthCm"];
+    for (index, column) in measurements.into_iter().enumerate() {
+        let mut input = DesignNode::from_type_id(InputColumnNode::type_id())?;
+        input.set_params([
+            (input_cell::COLUMN_PARAM, DataStorage::Enum(column.into())),
+            (input_cell::DATA_TYPE_PARAM, DataStorage::Enum("Decimal".into()))
+        ].into_iter().collect())?;
+        let input = design.insert(input);
+        design.link(input, input_cell::OUTPUT, combine, combine::input_port(index))?;
+    }
+
+    // one score per species
+    let mut scores = DesignNode::from_type_id(WeightsNode::type_id())?;
+    scores.set_params([
+        (weights::DEPTH_PARAM, DataStorage::Integer(3)),
+        (weights::WEIGHT_DECAY_PARAM, DataStorage::Decimal(1e-2))
+    ].into_iter().collect())?;
+    let scores = design.insert(scores);
+    design.link(combine, combine::OUTPUT, scores, weights::INPUT)?;
+
+    // the species is picked from the scores
+    let mut species = DesignNode::from_type_id(OutputColumnNode::type_id())?;
+    species.set_params([
+        (output_cell::COLUMN_PARAM, DataStorage::Enum("Species".into())),
+        (output_cell::DATA_TYPE_PARAM, DataStorage::Enum("Enum".into()))
+    ].into_iter().collect())?;
+    let species = design.insert(species);
+    design.link(scores, weights::OUTPUT, species, output_cell::INPUT)?;
+
+    Ok(design)
 }
