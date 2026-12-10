@@ -7,9 +7,8 @@ use serde::{Deserialize, Serialize};
 use uuid::{Uuid, uuid};
 
 use crate::{
-    data::{DataConverter, DataSheet, DataStorage, DataType}, graph::{GraphNodeType, GraphNodeTypeId}, nodes::{
-        AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeBuilder, ModelNodeDesign, Parameter, output_node::OutputNode, registry::NodeType
-    }
+    data::{DataConverter, DataSheet, DataStorage, DataType}, graph::{GraphNodeType, GraphNodeTypeId},
+    nodes::{AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeBuilder, ModelNodeDesign, Parameter, OutputNode, registry::NodeType}
 };
 
 const ID: Uuid                = uuid!("01a24e66-6552-71ee-b803-ce735b0f63b4");

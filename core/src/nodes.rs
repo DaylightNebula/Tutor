@@ -3,16 +3,14 @@ use std::fmt::Debug;
 use ahash::HashMap;
 use derive_more::Constructor;
 use getset::Getters;
-use ndarray::{Array2, ArrayView2};
+use ndarray::{Array1, Array2, ArrayView2};
 use uuid::{Uuid, uuid};
 
-use crate::{data::{DataSheet, DataStorage}, graph::{GraphNodeTypeId, GraphNodeType}, nodes::{input_node::InputNode, output_node::OutputNode}};
+use crate::{data::{DataSheet, DataStorage}, graph::{GraphNodeTypeId, GraphNodeType}};
 
 pub mod combine;
 pub mod inputs;
-pub mod input_node;
 pub mod outputs;
-pub mod output_node;
 pub mod registry;
 pub mod splitter;
 pub mod weights;
@@ -193,4 +191,29 @@ impl Clone for Box<dyn ModelNode> {
     fn clone(&self) -> Self {
         self.clone_box()
     }
+}
+
+/// A node that starts the graph by reading data sheet rows, such as an input column.  Exposed
+/// through [`ModelNode::as_input_node`](crate::nodes::ModelNode::as_input_node).
+pub trait InputNode {
+
+    /// What input column does this node take from our data set.
+    fn input_name(&self) -> &str;
+
+    /// Converts data sheet rows into this node's outputs, one row per data sheet row, keyed by
+    /// output port.  Used in place of `forward` for every prediction and training pass.
+    fn encode_inputs(&self, storage: &DataStorage) -> anyhow::Result<Array1<f32>>;
+}
+
+/// A node that ends the graph by predicting data sheet columns, such as an output column.  Exposed
+/// through [`ModelNode::as_output_node`](crate::nodes::ModelNode::as_output_node).
+pub trait OutputNode {
+    /// The name of this output in its data set.
+    fn output_name(&self) -> &str;
+
+    /// Decode some floats to its storage equivalent.
+    fn decode_storage(&self, target: ArrayView2<f32>) -> anyhow::Result<DataStorage>;
+
+    /// Encode some storage back into floats, useful for the backward pass.
+    fn encode_storage(&self, storage: DataStorage) -> anyhow::Result<Vec<f32>>;
 }

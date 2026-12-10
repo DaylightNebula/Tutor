@@ -9,8 +9,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    data::{DataSheet, DataStorage, DataType, Role}, graph::{Graph, design::DesignGraph}, model::{ColumnScore, Evaluation},
-    nodes::ModelNode
+    data::{DataSheet, DataStorage, DataType, Role},
+    graph::{Graph, design::DesignGraph},
+    nodes::ModelNode,
+    utils::{ColumnScore, Evaluation}
 };
 
 #[derive(Serialize, Deserialize, Clone, Deref, DerefMut)]
