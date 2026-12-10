@@ -5,15 +5,65 @@ use serde::{Deserialize, Serialize};
 use uuid::{Uuid, uuid};
 
 use crate::{
-    data::{DataSheet, DataStorage}, graph::{GraphNodeTypeId, GraphNodeType}, nodes::{
-        AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeConstructor, Parameter, registry::NodeType
+    data::{DataSheet, DataStorage}, graph::{GraphNodeType, GraphNodeTypeId}, nodes::{
+        AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeBuilder, ModelNodeDesign, Parameter, registry::NodeType
     }
 };
 
-pub const ID: Uuid                = uuid!("dbd09c06-813e-4a66-9d96-0ec64ccf1893");
-pub const INPUT_BASE: Uuid        = uuid!("237868f0-dc98-49d4-b18f-0dee542e054e");
-pub const OUTPUT: Uuid        = uuid!("5e88a923-e8a5-47ba-a6b3-7e2535d9184f");
-pub const COUNT_PARAM: Uuid   = uuid!("56040062-28bc-45f5-b725-0dde9dcb01a4");
+const ID: Uuid            = uuid!("dbd09c06-813e-4a66-9d96-0ec64ccf1893");
+const INPUT_BASE: Uuid    = uuid!("237868f0-dc98-49d4-b18f-0dee542e054e");
+const COUNT_PARAM: Uuid   = uuid!("56040062-28bc-45f5-b725-0dde9dcb01a4");
+const OUTPUT: Uuid        = uuid!("5e88a923-e8a5-47ba-a6b3-7e2535d9184f");
+
+/// Combines any amount of inputs into a single output by combing the arrays
+/// from each input into a single one, one then the next then its follower
+/// and so on.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Combine {
+    inputs: Vec<(Uuid, (Uuid, Uuid))>
+}
+
+impl Combine {
+    /// Create a new Combine from an array slice of pairs containing the
+    /// previous nodes ID and its specific output ID.
+    pub fn new(inputs: &[(Uuid, Uuid)]) -> Self {
+        let inputs = inputs.iter()
+            .enumerate()
+            .map(|(idx, output)| (input_port(idx), *output))
+            .collect();
+
+        Self { inputs }
+    }
+
+    /// Create a new empty combine, will produce a array of zeros.
+    pub fn empty() -> Self {
+        Self::new(&[])
+    }
+
+    pub fn input(idx: usize) -> Uuid { input_port(idx) }
+    pub fn output() -> Uuid { OUTPUT }
+}
+
+#[typetag::serde]
+impl ModelNodeBuilder for Combine {
+    fn clone_box(&self) -> Box<dyn ModelNodeBuilder> { Box::new(self.clone()) }
+    fn inputs(&self) -> Vec<(Uuid, (Uuid, Uuid))> { self.inputs.clone() }
+
+    fn build(
+        &self,
+        _sample_data: &DataSheet,
+        input_layer_sizes: &HashMap<Uuid, usize>
+    ) -> anyhow::Result<Box<dyn ModelNode>> {
+        let widths = (0 .. self.inputs.len())
+            .map(|index| input_layer_sizes
+                .get(&input_port(index))
+                .copied()
+                .context("Input size missing"))
+            .collect::<anyhow::Result<_>>()?;
+
+        Ok(Box::new(CombineNode { widths }))
+    }
+}
 
 /// Joins several input ports side by side into one output port, in input port order.
 ///
@@ -28,14 +78,14 @@ inventory::submit! { NodeType::of::<CombineNode>(ID, "Combine") }
 
 /// The ID of input port `index`, counting from 0.
 pub fn input_port(index: usize) -> Uuid {
-    Uuid::from_u128(INPUT_BASE.as_u128().wrapping_add(index as u128))
+    Uuid::new_v5(&INPUT_BASE, &index.to_le_bytes())
 }
 
 impl GraphNodeType for CombineNode {
     fn type_id() -> Uuid { ID }
 }
 
-impl ModelNodeConstructor for CombineNode {
+impl ModelNodeDesign for CombineNode {
     /// How many input ports to join.
     fn available_params(_params: &HashMap<Uuid, DataStorage>) -> HashMap<Uuid, Parameter> {
         [(COUNT_PARAM, Parameter::new("Inputs".to_string(), DataStorage::Integer(2)))].into_iter().collect()

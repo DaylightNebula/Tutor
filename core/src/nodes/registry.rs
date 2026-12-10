@@ -1,7 +1,7 @@
 use ahash::HashMap;
 use uuid::Uuid;
 
-use crate::{data::{DataSheet, DataStorage}, nodes::{AvailableInput, AvailableOutput, ModelNode, ModelNodeConstructor, Parameter}};
+use crate::{data::{DataSheet, DataStorage}, nodes::{AvailableInput, AvailableOutput, ModelNode, ModelNodeDesign, Parameter}};
 
 /// A kind of node that tools such as the model editor can offer, listed with
 /// `inventory::submit! { NodeType::of::<MyNode>("MyNode", "My Node") }` next to the node's impls.
@@ -30,7 +30,7 @@ pub struct NodeType {
 impl NodeType {
     /// Lists node type `T` under the stable ID `name`, which must match its typetag name, shown
     /// to users as `display_name`.
-    pub const fn of<T: ModelNodeConstructor + 'static>(id: Uuid, display_name: &'static str) -> Self {
+    pub const fn of<T: ModelNodeDesign + 'static>(id: Uuid, display_name: &'static str) -> Self {
         Self {
             id,
             display_name,

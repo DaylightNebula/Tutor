@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::{
     data::{DataSheet, DataStorage, DataType, Role}, graph::{Graph, design::DesignGraph}, model::{ColumnScore, Evaluation},
-    nodes::{InputSize, ModelNode, registry::NodeType}
+    nodes::ModelNode
 };
 
 #[derive(Serialize, Deserialize, Clone, Deref, DerefMut)]
@@ -21,22 +21,15 @@ pub type ForwardTrace = HashMap<Uuid, (HashMap<Uuid, Array2<f32>>, HashMap<Uuid,
 
 impl ModelGraph {
     /// Builds a model graph from a design, keeping every node's ID and link.
+    ///
+    /// Each builder is built after the nodes feeding it, so it is given the width of every input
+    /// port.  Output widths are measured from the built node: input nodes encode the first sample
+    /// row, every other node runs a row of zeros.
     pub fn from_design_graph(design: &DesignGraph, sample_data: &DataSheet) -> anyhow::Result<Self> {
-        // gather each node's incoming links as (input port, from node, from output port)
-        let mut incoming: HashMap<Uuid, Vec<(Uuid, Uuid, Uuid)>> = HashMap::default();
-        for (&from, node) in &design.nodes {
-            for (&from_port, &(to, to_port)) in &node.outgoing_links {
-                incoming
-                    .entry(to)
-                    .or_default()
-                    .push((to_port, from, from_port));
-            }
-        }
-
         // order nodes so every node comes after the nodes feeding it
         let mut waiting_on: HashMap<Uuid, usize> = design.nodes
-            .keys()
-            .map(|id| (*id, incoming.get(id).map_or(0, Vec::len)))
+            .iter()
+            .map(|(id, node)| (*id, node.inputs().len()))
             .collect();
         let mut ready: Vec<Uuid> = waiting_on
             .iter()
@@ -46,7 +39,7 @@ impl ModelGraph {
         let mut order = Vec::with_capacity(design.nodes.len());
         while let Some(id) = ready.pop() {
             order.push(id);
-            for &(to, _) in design.nodes[&id].outgoing_links.values() {
+            for &(to, _) in design.nodes[&id].outgoing_links().values() {
                 let count = waiting_on
                     .get_mut(&to)
                     .context("a link points to a node missing from the design")?;
@@ -54,79 +47,65 @@ impl ModelGraph {
                 if *count == 0 { ready.push(to) }
             }
         }
-        anyhow::ensure!(order.len() == design.nodes.len(), "the design has a cycle");
+        anyhow::ensure!(order.len() == design.nodes.len(), "the design has a cycle or a dangling input");
 
-        // create each node from the widths of the output ports feeding it
+        // build each node from the widths of the output ports feeding it
         let mut graph = Graph { nodes: HashMap::default(), type_lookup: HashMap::default() };
         let mut output_widths: HashMap<(Uuid, Uuid), usize> = HashMap::default();
         for id in order {
-            let design_node = &design.nodes[&id];
-            let node_type = NodeType::find(design_node.id())?;
-            let params = design_node
-                .params()
-                .clone();
-
-            // collect input widths, checking them against the node's input ports
-            let input_sizes: HashMap<Uuid, usize> = incoming
-                .get(&id)
+            let builder = &design.nodes[&id];
+            let input_sizes: HashMap<Uuid, usize> = builder
+                .inputs()
                 .into_iter()
-                .flatten()
-                .map(|&(to_port, from, from_port)| (to_port, output_widths[&(from, from_port)]))
-                .collect();
-            for (port, input) in (node_type.inputs)(&params)? {
-                let width = *input_sizes
-                    .get(&port)
-                    .with_context(|| format!("input port \"{}\" of a {} node is not linked", input.display_name(), node_type.display_name))?;
-                if let InputSize::Static(size) = input.size() {
-                    anyhow::ensure!(width == *size, "input port \"{}\" of a {} node takes width {size}, but is fed width {width}", input.display_name(), node_type.display_name);
+                .map(|(to_port, (from, from_port))| {
+                    let width = output_widths
+                        .get(&(from, from_port))
+                        .with_context(|| format!("node {id} is fed by output {from_port} of node {from}, which gives nothing"))?;
+                    Ok((to_port, *width))
+                })
+                .collect::<anyhow::Result<_>>()?;
+            let model_node = builder
+                .build(sample_data, &input_sizes)
+                .with_context(|| format!("failed to build node {id}"))?;
+
+            // input nodes give the encoded width of a sample row on every linked output
+            if let Some(input) = model_node.as_input_node() {
+                let column_idx = sample_data.column_idx(input.input_name())?;
+                let row = sample_data
+                    .iter()
+                    .next()
+                    .context("no sample data to measure the input width from")?;
+                let width = input
+                    .encode_inputs(&row[column_idx])?
+                    .len();
+                for &port in builder.outgoing_links().keys() {
+                    output_widths.insert((id, port), width);
                 }
             }
 
-            // create the node and record its output widths
-            let model_node = (node_type.create)(sample_data, &params, &input_sizes)
-                .with_context(|| format!("failed to create a {} node", node_type.display_name))?;
-            for (port, output) in (node_type.outputs)(&params, &input_sizes)? {
-                let width = match *output.size() {
-
-                    // input nodes only know their width once created, so measure the first sample row
-                    0 if model_node.as_input_node().is_some() => {
-                        let input = model_node
-                            .as_input_node()
-                            .context("input node stopped being an input node")?;
-                        let column_idx = sample_data.column_idx(input.input_name())?;
-                        let row = sample_data
-                            .iter()
-                            .next()
-                            .context("no sample data to measure the input width from")?;
-                        input.encode_inputs(&row[column_idx])?.len()
-                    }
-
-                    // other nodes only know their width once created, so measure a row of zeros
-                    0 => {
-                        let zeros: HashMap<Uuid, Array2<f32>> = input_sizes
-                            .iter()
-                            .map(|(port, width)| (*port, Array2::zeros((1, *width))))
-                            .collect();
-                        let views: HashMap<Uuid, ArrayView2<f32>> = zeros
-                            .iter()
-                            .map(|(port, values)| (*port, values.view()))
-                            .collect();
-                        model_node
-                            .forward(&views)?
-                            .get(&port)
-                            .map(|values| values.ncols())
-                            .with_context(|| format!("output port \"{}\" of a {} node has no known width", output.display_name(), node_type.display_name))?
-                    }
-                    width => width
-                };
-                output_widths.insert((id, port), width);
+            // other nodes give the widths of what a row of zeros produces
+            else {
+                let zeros: HashMap<Uuid, Array2<f32>> = input_sizes
+                    .iter()
+                    .map(|(port, width)| (*port, Array2::zeros((1, *width))))
+                    .collect();
+                let views: HashMap<Uuid, ArrayView2<f32>> = zeros
+                    .iter()
+                    .map(|(port, values)| (*port, values.view()))
+                    .collect();
+                let outputs = model_node
+                    .forward(&views)
+                    .with_context(|| format!("failed to measure the output widths of node {id}"))?;
+                for (port, values) in outputs {
+                    output_widths.insert((id, port), values.ncols());
+                }
             }
             graph.insert_id(id, model_node);
         }
 
         // copy over every link
-        for (&from, node) in &design.nodes {
-            for (&from_port, &(to, to_port)) in &node.outgoing_links {
+        for (&to, node) in &design.nodes {
+            for (to_port, (from, from_port)) in node.inputs() {
                 graph.link(from, from_port, to, to_port)?;
             }
         }

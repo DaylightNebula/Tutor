@@ -1,24 +1,88 @@
 use ahash::HashMap;
 use anyhow::Context;
+use derive_more::Constructor;
+use getset::{CopyGetters, Getters};
 use ndarray::{Array2, ArrayView2, Axis, s};
 use serde::{Deserialize, Serialize};
 use uuid::{Uuid, uuid};
 
 use crate::{
-    data::{DataSheet, DataStorage, DataType},
-    graph::{GraphNodeTypeId, GraphNodeType},
-    nodes::{
-        AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeConstructor, Parameter,
-        input_cell::DATA_TYPES, registry::NodeType
+    data::{DataSheet, DataStorage, DataType}, graph::{GraphNodeType, GraphNodeTypeId}, nodes::{
+        AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeBuilder, ModelNodeDesign, Parameter, registry::NodeType
     }
 };
 
-pub const ID: Uuid                    = uuid!("fa1a6981-512a-4e9e-ba2a-fe4f17f9edac");
-pub const OUTPUT_BASE: Uuid           = uuid!("8c8d76c1-9f98-4f9e-abce-ec4e89bf9643");
-pub const COLUMN_PARAM_BASE: Uuid     = uuid!("a132bce5-fffa-442d-a9ba-f463f23cf8dc");
-pub const DATA_TYPE_PARAM_BASE: Uuid  = uuid!("1a792aba-0312-4ce1-95bd-fc31866303dc");
-pub const INPUT: Uuid             = uuid!("433e4c8c-0353-4792-b08c-1748ba8a56a7");
-pub const COUNT_PARAM: Uuid       = uuid!("82bc1946-818c-46f7-978a-0790b3ff40d5");
+const ID: Uuid                    = uuid!("fa1a6981-512a-4e9e-ba2a-fe4f17f9edac");
+const OUTPUT_BASE: Uuid           = uuid!("8c8d76c1-9f98-4f9e-abce-ec4e89bf9643");
+const COLUMN_PARAM_BASE: Uuid     = uuid!("a132bce5-fffa-442d-a9ba-f463f23cf8dc");
+const DATA_TYPE_PARAM_BASE: Uuid  = uuid!("1a792aba-0312-4ce1-95bd-fc31866303dc");
+const INPUT: Uuid             = uuid!("433e4c8c-0353-4792-b08c-1748ba8a56a7");
+const COUNT_PARAM: Uuid       = uuid!("82bc1946-818c-46f7-978a-0790b3ff40d5");
+
+const DATA_TYPES: [(DataType, &str); 4] = [
+    (DataType::Decimal, "Decimal"),
+    (DataType::Integer, "Integer"),
+    (DataType::Enum, "Enum"),
+    (DataType::ColorHex, "ColorHex")
+];
+
+/// Builds a [`SplitterNode`] cutting its input into one slice per output column.
+///
+/// Fields:
+/// * outputs: The column and data type each output port is sized for, in output port order.
+/// * input: The node and output port feeding the input port.
+#[derive(Constructor, Getters, CopyGetters, Debug, Clone, Serialize, Deserialize)]
+pub struct Splitter {
+    #[getset(get = "pub")]
+    outputs: Vec<(String, DataType)>,
+    #[getset(get_copy = "pub")]
+    input: (Uuid, Uuid)
+}
+
+impl Splitter {
+    pub fn output(idx: usize) -> Uuid { output_port(idx) }
+}
+
+#[typetag::serde]
+impl ModelNodeBuilder for Splitter {
+    fn clone_box(&self) -> Box<dyn ModelNodeBuilder> { Box::new(self.clone()) }
+    fn inputs(&self) -> Vec<(Uuid, (Uuid, Uuid))> { vec![(INPUT, self.input())] }
+
+    fn build(
+        &self,
+        sample_data: &DataSheet,
+        input_layer_sizes: &HashMap<Uuid, usize>
+    ) -> anyhow::Result<Box<dyn ModelNode>> {
+        anyhow::ensure!(!self.outputs.is_empty(), "Outputs must be 1 or greater");
+
+        // size every output by its data type, counting enum options from the sample data
+        let mut widths = Vec::with_capacity(self.outputs.len());
+        for (column, data_type) in &self.outputs {
+            let width = match data_type {
+                DataType::Decimal | DataType::Integer => 1,
+                DataType::ColorHex => 4,
+                DataType::Enum => {
+                    let column_idx = sample_data
+                        .column_idx(column.clone())
+                        .with_context(|| format!("Failed to find column \"{column}\" for splitter output"))?;
+                    let values: Vec<DataStorage> = sample_data
+                        .iter()
+                        .map(|row| row[column_idx].clone())
+                        .collect();
+                    DataType::Enum
+                        .input_converter(&values)?
+                        .num_weights()
+                }
+            };
+            widths.push(width);
+        }
+
+        let input_width = *input_layer_sizes.get(&INPUT).context("Input size missing")?;
+        let total: usize = widths.iter().sum();
+        anyhow::ensure!(total == input_width, "Splitter outputs take width {total}, but the input is width {input_width}");
+        Ok(Box::new(SplitterNode { widths }))
+    }
+}
 
 /// Cuts its input port into consecutive slices, one per output port, each as wide as its data
 /// type encodes to: 1 for numbers, 4 for colors, and one per option for enums, counted from the
@@ -35,24 +99,24 @@ inventory::submit! { NodeType::of::<SplitterNode>(ID, "Splitter") }
 
 /// The ID of output port `index`, counting from 0.
 pub fn output_port(index: usize) -> Uuid {
-    Uuid::from_u128(OUTPUT_BASE.as_u128().wrapping_add(index as u128))
+    Uuid::new_v5(&OUTPUT_BASE, &index.to_le_bytes())
 }
 
 /// The param naming the column output `index` is for, used to count an enum's options.
 pub fn column_param(index: usize) -> Uuid {
-    Uuid::from_u128(COLUMN_PARAM_BASE.as_u128().wrapping_add(index as u128))
+    Uuid::new_v5(&COLUMN_PARAM_BASE, &index.to_le_bytes())
 }
 
 /// The param naming the data type of output `index`, see `input_cell::DATA_TYPES`.
 pub fn data_type_param(index: usize) -> Uuid {
-    Uuid::from_u128(DATA_TYPE_PARAM_BASE.as_u128().wrapping_add(index as u128))
+    Uuid::new_v5(&DATA_TYPE_PARAM_BASE, &index.to_le_bytes())
 }
 
 impl GraphNodeType for SplitterNode {
     fn type_id() -> Uuid { ID }
 }
 
-impl ModelNodeConstructor for SplitterNode {
+impl ModelNodeDesign for SplitterNode {
     /// How many output ports to cut the input into, and the column and data type of each output.
     fn available_params(params: &HashMap<Uuid, DataStorage>) -> HashMap<Uuid, Parameter> {
         let count = match params.get(&COUNT_PARAM) {

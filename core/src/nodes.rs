@@ -4,19 +4,21 @@ use ahash::HashMap;
 use derive_more::Constructor;
 use getset::Getters;
 use ndarray::{Array2, ArrayView2};
-use uuid::Uuid;
+use uuid::{Uuid, uuid};
 
-use crate::{data::{DataSheet, DataStorage}, graph::{GraphNodeTypeId, GraphNodeType}, nodes::{inputs::InputNode, outputs::OutputNode}};
+use crate::{data::{DataSheet, DataStorage}, graph::{GraphNodeTypeId, GraphNodeType}, nodes::{input_node::InputNode, output_node::OutputNode}};
 
 pub mod combine;
-pub mod input_cell;
 pub mod inputs;
-pub mod output_cell;
+pub mod input_node;
 pub mod outputs;
+pub mod output_node;
 pub mod registry;
 pub mod splitter;
 pub mod weights;
 pub mod zero_neg;
+
+const BUILDER_ID: Uuid = uuid!("b40583bc-0e37-4b4e-b8c1-ad435577eede");
 
 /// How wide an input port is.
 ///
@@ -85,10 +87,42 @@ pub struct AvailableOutput {
     size: usize
 }
 
+#[typetag::serde(tag = "type")]
+pub trait ModelNodeBuilder {
+
+    /// Clone this object into a box of its clone.
+    fn clone_box(&self) -> Box<dyn ModelNodeBuilder>;
+
+    /// A list of this nodes inputs mapped to the outputs node ID and output ID that feeds it.
+    ///
+    /// Key: Input ID
+    /// Value: (Parent Node ID, Output ID)
+    fn inputs(&self) -> Vec<(Uuid, (Uuid, Uuid))>;
+
+    /// Builds self into a model node.
+    fn build(
+        &self,
+        sample_data: &DataSheet,
+        input_layer_sizes: &HashMap<Uuid, usize>
+    ) -> anyhow::Result<Box<dyn ModelNode>>;
+}
+
+impl Clone for Box<dyn ModelNodeBuilder> {
+    fn clone(&self) -> Self {
+        self.clone_box()
+    }
+}
+
+impl GraphNodeTypeId for Box<dyn ModelNodeBuilder> {
+    fn get_type_id(&self) -> Uuid {
+        BUILDER_ID
+    }
+}
+
 /// Lists a node type's settings and ports and creates nodes of it, used by
 /// [`NodeType`](registry::NodeType) so a [`GraphDesigner`](crate::graph::designer::GraphDesigner)
 /// can offer, check, and build the node type without knowing it.
-pub trait ModelNodeConstructor: GraphNodeType + ModelNode {
+pub trait ModelNodeDesign: GraphNodeType + ModelNode {
     /// Every setting the node type takes with `params` set, keyed by param ID.  Most node types
     /// ignore `params`, but some take more settings as others grow, such as one per output.
     fn available_params(params: &HashMap<Uuid, DataStorage>) -> HashMap<Uuid, Parameter>;

@@ -1,5 +1,6 @@
 use ahash::HashMap;
 use anyhow::Context;
+use derive_more::Constructor;
 use getset::{CopyGetters, Getters};
 use ndarray::{Array1, Array2, ArrayView2, Axis};
 use ndarray_rand::RandomExt;
@@ -8,10 +9,8 @@ use serde::{Deserialize, Serialize};
 use uuid::{Uuid, uuid};
 
 use crate::{
-    data::{DataSheet, DataStorage},
-    graph::{GraphNodeTypeId, GraphNodeType},
-    nodes::{
-        AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeConstructor, Parameter, registry::NodeType
+    data::{DataSheet, DataStorage}, graph::{GraphNodeType, GraphNodeTypeId}, nodes::{
+        AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeBuilder, ModelNodeDesign, Parameter, registry::NodeType
     }
 };
 
@@ -20,6 +19,47 @@ pub const INPUT: Uuid                = uuid!("0472c1e5-3cf7-4e0b-b131-f138de90da
 pub const OUTPUT: Uuid               = uuid!("6643c8cb-5ae0-4d5d-970e-2940c7dd9379");
 pub const DEPTH_PARAM: Uuid          = uuid!("8603e57c-9089-461f-a2ef-db84620aaf00");
 pub const WEIGHT_DECAY_PARAM: Uuid   = uuid!("48033355-fc24-4fb6-b794-178819c0acfe");
+
+#[derive(Constructor, CopyGetters, Debug, Clone, Serialize, Deserialize)]
+pub struct Weights {
+    #[getset(get_copy = "pub")]
+    depth: usize,
+    #[getset(get_copy = "pub")]
+    decay: f32,
+    #[getset(get_copy = "pub")]
+    input: (Uuid, Uuid)
+}
+
+impl Weights {
+    pub fn output() -> Uuid { OUTPUT }
+}
+
+#[typetag::serde]
+impl ModelNodeBuilder for Weights {
+    fn clone_box(&self) -> Box<dyn ModelNodeBuilder> { Box::new(self.clone()) }
+    fn inputs(&self) -> Vec<(Uuid, (Uuid, Uuid))> { vec![(INPUT, self.input())] }
+
+    fn build(
+        &self,
+        _sample_data: &DataSheet,
+        input_layer_sizes: &HashMap<Uuid, usize>
+    ) -> anyhow::Result<Box<dyn ModelNode>> {
+        if self.depth() < 1 { anyhow::bail!("Depth must be 1 or greater") }
+
+        // generate initial weights and biases via randomness
+        let input_count = *input_layer_sizes.get(&INPUT).context("Input size missing")?;
+        let scale = (2.0 / input_count as f32).sqrt();
+        let weights = Array2::random((input_count, self.depth()), Uniform::new(-scale, scale));
+        let biases = Array1::zeros(self.depth());
+
+        Ok(Box::new(WeightsNode {
+            weights, biases,
+            training_info: None,
+            weight_decay: self.decay(),
+            depth: self.depth()
+        }))
+    }
+}
 
 #[derive(Clone, Debug, Getters, CopyGetters, Serialize, Deserialize)]
 pub struct WeightsNode {
@@ -48,7 +88,7 @@ impl GraphNodeType for WeightsNode {
     fn type_id() -> Uuid { ID }
 }
 
-impl ModelNodeConstructor for WeightsNode {
+impl ModelNodeDesign for WeightsNode {
     /// The number of outputs and the weight decay strength.
     fn available_params(_params: &HashMap<Uuid, DataStorage>) -> HashMap<Uuid, Parameter> {
         [

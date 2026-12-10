@@ -1,18 +1,45 @@
 use ahash::HashMap;
 use anyhow::Context;
+use derive_more::Constructor;
+use getset::CopyGetters;
 use ndarray::{Array2, ArrayView2, Zip};
 use serde::{Deserialize, Serialize};
 use uuid::{Uuid, uuid};
 
 use crate::{
     data::{DataSheet, DataStorage}, graph::{GraphNodeType, GraphNodeTypeId}, nodes::{
-        AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeConstructor, Parameter, registry::NodeType
+        AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeBuilder, ModelNodeDesign, Parameter, registry::NodeType
     }
 };
 
 pub const ID: Uuid       = uuid!("01a24e67-0e46-72db-b454-116e7187b938");
 pub const INPUT: Uuid    = uuid!("2346d47a-a6f0-4723-8cbc-c37dba877a16");
 pub const OUTPUT: Uuid   = uuid!("99acdbbf-e36d-4748-8dcb-f4ec2f4ef7c6");
+
+#[derive(Constructor, CopyGetters, Debug, Clone, Serialize, Deserialize)]
+pub struct ZeroNegative {
+    #[getset(get_copy = "pub")]
+    input: (Uuid, Uuid)
+}
+
+impl ZeroNegative {
+    pub fn output() -> Uuid { OUTPUT }
+}
+
+#[typetag::serde]
+impl ModelNodeBuilder for ZeroNegative {
+    fn clone_box(&self) -> Box<dyn ModelNodeBuilder> { Box::new(self.clone()) }
+    fn inputs(&self) -> Vec<(Uuid, (Uuid, Uuid))> { vec![(INPUT, self.input())] }
+
+    fn build(
+        &self,
+        _sample_data: &DataSheet,
+        input_layer_sizes: &HashMap<Uuid, usize>
+    ) -> anyhow::Result<Box<dyn ModelNode>> {
+        let width = input_layer_sizes.values().sum();
+        Ok(Box::new(ZeroNegativeNode { width }))
+    }
+}
 
 /// Replaces every negative input with 0 (ReLU), run by a [`ZeroNegative`] layer.
 ///
@@ -29,7 +56,7 @@ impl GraphNodeType for ZeroNegativeNode {
     fn type_id() -> Uuid { ID }
 }
 
-impl ModelNodeConstructor for ZeroNegativeNode {
+impl ModelNodeDesign for ZeroNegativeNode {
     /// No settings.
     fn available_params(_params: &HashMap<Uuid, DataStorage>) -> HashMap<Uuid, Parameter> {
         HashMap::default()
