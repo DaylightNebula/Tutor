@@ -87,6 +87,7 @@ pub struct AvailableOutput {
     size: usize
 }
 
+/// A code style builder to turn some kind of builder type into a `ModelNode` instance.
 #[typetag::serde(tag = "type")]
 pub trait ModelNodeBuilder {
 

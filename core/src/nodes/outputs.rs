@@ -25,6 +25,8 @@ const DATA_TYPES: [(DataType, &str); 4] = [
     (DataType::ColorHex, "ColorHex")
 ];
 
+/// Takes some input and provides it as an output of the given name and type
+/// from the given input.
 #[derive(Constructor, Getters, CopyGetters, Debug, Clone, Serialize, Deserialize)]
 pub struct Output {
     #[getset(get = "pub")]

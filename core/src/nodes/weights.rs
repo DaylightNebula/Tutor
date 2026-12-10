@@ -20,6 +20,9 @@ pub const OUTPUT: Uuid               = uuid!("6643c8cb-5ae0-4d5d-970e-2940c7dd93
 pub const DEPTH_PARAM: Uuid          = uuid!("8603e57c-9089-461f-a2ef-db84620aaf00");
 pub const WEIGHT_DECAY_PARAM: Uuid   = uuid!("48033355-fc24-4fb6-b794-178819c0acfe");
 
+/// Represents a weights layer that takes x inputs from the given input and gives depth
+/// outputs.  The decay rate given is a small number (like 1e-2) used to slowly decay
+/// weights during training to avoid getting stuck in local maxima.
 #[derive(Constructor, CopyGetters, Debug, Clone, Serialize, Deserialize)]
 pub struct Weights {
     #[getset(get_copy = "pub")]
