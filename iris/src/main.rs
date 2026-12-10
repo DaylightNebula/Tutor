@@ -6,8 +6,6 @@ use tutor_core::graph::model::ModelGraph;
 
 use crate::data_set::{DataSet, train_to_plateau};
 
-#[cfg(test)]
-mod comparison;
 pub mod data_set;
 mod execute_app;
 

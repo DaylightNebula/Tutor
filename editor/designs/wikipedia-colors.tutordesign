@@ -46,203 +46,170 @@
     ]
   },
   "nodes": {
-    "0d0f08a6-1afb-4960-a906-d13b9578ad74": {
+    "047c9961-e976-487e-9063-ebb446c076c8": {
       "data": {
-        "node_type": "01a24e67-5182-7680-b024-c9fc0f9a256b",
-        "params": {
-          "48033355-fc24-4fb6-b794-178819c0acfe": {
-            "Decimal": 0.00009999999747378752
-          },
-          "8603e57c-9089-461f-a2ef-db84620aaf00": {
-            "Integer": 64
-          }
-        }
+        "data_type": "ColorHex",
+        "name": "hex",
+        "type": "Input"
       },
       "outgoing_links": {
-        "6643c8cb-5ae0-4d5d-970e-2940c7dd9379": [
-          "2467804a-5182-4b8f-a809-08b81c3cd713",
-          "2346d47a-a6f0-4723-8cbc-c37dba877a16"
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "97ed5e2b-dad0-4c6d-91a7-d0514de99e2d",
+          "0472c1e5-3cf7-4e0b-b131-f138de90da2a"
         ]
       }
     },
-    "230aa92e-2418-42b8-b359-410ccfea1fad": {
+    "5c9f1494-21ca-402f-aacb-d0ebe43b2b1d": {
       "data": {
-        "node_type": "01a24e67-5182-7680-b024-c9fc0f9a256b",
-        "params": {
-          "48033355-fc24-4fb6-b794-178819c0acfe": {
-            "Decimal": 0.00009999999747378752
-          },
-          "8603e57c-9089-461f-a2ef-db84620aaf00": {
-            "Integer": 3
-          }
-        }
+        "input": [
+          "97ed5e2b-dad0-4c6d-91a7-d0514de99e2d",
+          "6643c8cb-5ae0-4d5d-970e-2940c7dd9379"
+        ],
+        "type": "ZeroNegative"
+      },
+      "outgoing_links": {
+        "99acdbbf-e36d-4748-8dcb-f4ec2f4ef7c6": [
+          "8699dfbb-2cb9-44d0-8c6c-2753fc089bb4",
+          "0472c1e5-3cf7-4e0b-b131-f138de90da2a"
+        ]
+      }
+    },
+    "657dfe01-7a75-4cdf-884e-85f3a7224407": {
+      "data": {
+        "input": [
+          "8699dfbb-2cb9-44d0-8c6c-2753fc089bb4",
+          "6643c8cb-5ae0-4d5d-970e-2940c7dd9379"
+        ],
+        "type": "ZeroNegative"
+      },
+      "outgoing_links": {
+        "99acdbbf-e36d-4748-8dcb-f4ec2f4ef7c6": [
+          "7bb07f71-0f2d-413f-ab0b-7a6d48c7089c",
+          "0472c1e5-3cf7-4e0b-b131-f138de90da2a"
+        ]
+      }
+    },
+    "7bb07f71-0f2d-413f-ab0b-7a6d48c7089c": {
+      "data": {
+        "decay": 9.999999747378752e-05,
+        "depth": 3,
+        "input": [
+          "657dfe01-7a75-4cdf-884e-85f3a7224407",
+          "99acdbbf-e36d-4748-8dcb-f4ec2f4ef7c6"
+        ],
+        "type": "Weights"
       },
       "outgoing_links": {
         "6643c8cb-5ae0-4d5d-970e-2940c7dd9379": [
-          "a1772b6a-5258-4c36-9049-336962e67d8c",
+          "ea68888a-351c-43b2-9aaa-62355e1a58ed",
           "433e4c8c-0353-4792-b08c-1748ba8a56a7"
         ]
       }
     },
-    "2467804a-5182-4b8f-a809-08b81c3cd713": {
+    "8699dfbb-2cb9-44d0-8c6c-2753fc089bb4": {
       "data": {
-        "node_type": "01a24e67-0e46-72db-b454-116e7187b938",
-        "params": {}
-      },
-      "outgoing_links": {
-        "99acdbbf-e36d-4748-8dcb-f4ec2f4ef7c6": [
-          "230aa92e-2418-42b8-b359-410ccfea1fad",
-          "0472c1e5-3cf7-4e0b-b131-f138de90da2a"
-        ]
-      }
-    },
-    "2826b611-5da0-4840-8a0e-793549324e55": {
-      "data": {
-        "node_type": "01a24e66-6552-71ee-b803-ce735b0f63b4",
-        "params": {
-          "149d22d7-fbfc-4ff3-9ce1-e4989e2d9b68": {
-            "Enum": "saturation_hsl"
-          },
-          "32338875-5262-4d81-af05-ce9951e37544": {
-            "Enum": "Integer"
-          }
-        }
-      },
-      "outgoing_links": {}
-    },
-    "95046144-3f8d-4fd4-aa72-ae501d3d67e0": {
-      "data": {
-        "node_type": "01a24e67-0e46-72db-b454-116e7187b938",
-        "params": {}
-      },
-      "outgoing_links": {
-        "99acdbbf-e36d-4748-8dcb-f4ec2f4ef7c6": [
-          "0d0f08a6-1afb-4960-a906-d13b9578ad74",
-          "0472c1e5-3cf7-4e0b-b131-f138de90da2a"
-        ]
-      }
-    },
-    "9df1b242-5434-4a5a-8769-c770b009c044": {
-      "data": {
-        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
-        "params": {
-          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
-            "Enum": "hex"
-          },
-          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
-            "Enum": "ColorHex"
-          }
-        }
-      },
-      "outgoing_links": {
-        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
-          "bd86427a-8942-4cf2-880b-c0ef6f6a892c",
-          "237868f0-dc98-49d4-b18f-0dee542e054e"
-        ]
-      }
-    },
-    "a1772b6a-5258-4c36-9049-336962e67d8c": {
-      "data": {
-        "node_type": "fa1a6981-512a-4e9e-ba2a-fe4f17f9edac",
-        "params": {
-          "1a792aba-0312-4ce1-95bd-fc31866303dc": {
-            "Enum": "Integer"
-          },
-          "1a792aba-0312-4ce1-95bd-fc31866303dd": {
-            "Enum": "Integer"
-          },
-          "1a792aba-0312-4ce1-95bd-fc31866303de": {
-            "Enum": "Integer"
-          },
-          "82bc1946-818c-46f7-978a-0790b3ff40d5": {
-            "Integer": 3
-          },
-          "a132bce5-fffa-442d-a9ba-f463f23cf8dc": {
-            "Enum": "hue"
-          },
-          "a132bce5-fffa-442d-a9ba-f463f23cf8dd": {
-            "Enum": "lightness_hsl"
-          },
-          "a132bce5-fffa-442d-a9ba-f463f23cf8de": {
-            "Enum": "saturation_hsl"
-          }
-        }
-      },
-      "outgoing_links": {
-        "8c8d76c1-9f98-4f9e-abce-ec4e89bf9643": [
-          "e805d9a9-3eee-4ab4-9a52-b15be64dfef8",
-          "7141749d-ad9b-43ba-937c-b5f5952d4c59"
+        "decay": 9.999999747378752e-05,
+        "depth": 64,
+        "input": [
+          "5c9f1494-21ca-402f-aacb-d0ebe43b2b1d",
+          "99acdbbf-e36d-4748-8dcb-f4ec2f4ef7c6"
         ],
-        "8c8d76c1-9f98-4f9e-abce-ec4e89bf9644": [
-          "ca7b2b98-a435-4df8-a204-0dd33fea63de",
-          "7141749d-ad9b-43ba-937c-b5f5952d4c59"
-        ],
-        "8c8d76c1-9f98-4f9e-abce-ec4e89bf9645": [
-          "2826b611-5da0-4840-8a0e-793549324e55",
-          "7141749d-ad9b-43ba-937c-b5f5952d4c59"
-        ]
-      }
-    },
-    "bd86427a-8942-4cf2-880b-c0ef6f6a892c": {
-      "data": {
-        "node_type": "dbd09c06-813e-4a66-9d96-0ec64ccf1893",
-        "params": {
-          "56040062-28bc-45f5-b725-0dde9dcb01a4": {
-            "Integer": 1
-          }
-        }
-      },
-      "outgoing_links": {
-        "5e88a923-e8a5-47ba-a6b3-7e2535d9184f": [
-          "ec9bd803-5db5-4ba9-bec4-ec606d6720c8",
-          "0472c1e5-3cf7-4e0b-b131-f138de90da2a"
-        ]
-      }
-    },
-    "ca7b2b98-a435-4df8-a204-0dd33fea63de": {
-      "data": {
-        "node_type": "01a24e66-6552-71ee-b803-ce735b0f63b4",
-        "params": {
-          "149d22d7-fbfc-4ff3-9ce1-e4989e2d9b68": {
-            "Enum": "lightness_hsl"
-          },
-          "32338875-5262-4d81-af05-ce9951e37544": {
-            "Enum": "Integer"
-          }
-        }
-      },
-      "outgoing_links": {}
-    },
-    "e805d9a9-3eee-4ab4-9a52-b15be64dfef8": {
-      "data": {
-        "node_type": "01a24e66-6552-71ee-b803-ce735b0f63b4",
-        "params": {
-          "149d22d7-fbfc-4ff3-9ce1-e4989e2d9b68": {
-            "Enum": "hue"
-          },
-          "32338875-5262-4d81-af05-ce9951e37544": {
-            "Enum": "Integer"
-          }
-        }
-      },
-      "outgoing_links": {}
-    },
-    "ec9bd803-5db5-4ba9-bec4-ec606d6720c8": {
-      "data": {
-        "node_type": "01a24e67-5182-7680-b024-c9fc0f9a256b",
-        "params": {
-          "48033355-fc24-4fb6-b794-178819c0acfe": {
-            "Decimal": 0.00009999999747378752
-          },
-          "8603e57c-9089-461f-a2ef-db84620aaf00": {
-            "Integer": 64
-          }
-        }
+        "type": "Weights"
       },
       "outgoing_links": {
         "6643c8cb-5ae0-4d5d-970e-2940c7dd9379": [
-          "95046144-3f8d-4fd4-aa72-ae501d3d67e0",
+          "657dfe01-7a75-4cdf-884e-85f3a7224407",
           "2346d47a-a6f0-4723-8cbc-c37dba877a16"
+        ]
+      }
+    },
+    "97ed5e2b-dad0-4c6d-91a7-d0514de99e2d": {
+      "data": {
+        "decay": 9.999999747378752e-05,
+        "depth": 64,
+        "input": [
+          "047c9961-e976-487e-9063-ebb446c076c8",
+          "e2cedb78-017b-426e-a4e3-5c851472cc1d"
+        ],
+        "type": "Weights"
+      },
+      "outgoing_links": {
+        "6643c8cb-5ae0-4d5d-970e-2940c7dd9379": [
+          "5c9f1494-21ca-402f-aacb-d0ebe43b2b1d",
+          "2346d47a-a6f0-4723-8cbc-c37dba877a16"
+        ]
+      }
+    },
+    "a6dca3ff-75c6-4ccc-9fe2-d537c42230c6": {
+      "data": {
+        "data_type": "Integer",
+        "input": [
+          "ea68888a-351c-43b2-9aaa-62355e1a58ed",
+          "28093bfa-e15c-5d53-8bae-a5769c668054"
+        ],
+        "name": "lightness_hsl",
+        "type": "Output"
+      },
+      "outgoing_links": {}
+    },
+    "a8cd9eff-34db-40f4-8a77-fc2c773823ed": {
+      "data": {
+        "data_type": "Integer",
+        "input": [
+          "ea68888a-351c-43b2-9aaa-62355e1a58ed",
+          "85ef8c00-7851-5e55-b372-db569f771f1b"
+        ],
+        "name": "saturation_hsl",
+        "type": "Output"
+      },
+      "outgoing_links": {}
+    },
+    "dc2081cc-5cca-4129-9afc-dbb3bfdcbf18": {
+      "data": {
+        "data_type": "Integer",
+        "input": [
+          "ea68888a-351c-43b2-9aaa-62355e1a58ed",
+          "2a47a1ab-0f21-5446-85c9-41ecc5dbb4fb"
+        ],
+        "name": "hue",
+        "type": "Output"
+      },
+      "outgoing_links": {}
+    },
+    "ea68888a-351c-43b2-9aaa-62355e1a58ed": {
+      "data": {
+        "input": [
+          "7bb07f71-0f2d-413f-ab0b-7a6d48c7089c",
+          "6643c8cb-5ae0-4d5d-970e-2940c7dd9379"
+        ],
+        "outputs": [
+          [
+            "hue",
+            "Integer"
+          ],
+          [
+            "lightness_hsl",
+            "Integer"
+          ],
+          [
+            "saturation_hsl",
+            "Integer"
+          ]
+        ],
+        "type": "Splitter"
+      },
+      "outgoing_links": {
+        "28093bfa-e15c-5d53-8bae-a5769c668054": [
+          "a6dca3ff-75c6-4ccc-9fe2-d537c42230c6",
+          "7141749d-ad9b-43ba-937c-b5f5952d4c59"
+        ],
+        "2a47a1ab-0f21-5446-85c9-41ecc5dbb4fb": [
+          "dc2081cc-5cca-4129-9afc-dbb3bfdcbf18",
+          "7141749d-ad9b-43ba-937c-b5f5952d4c59"
+        ],
+        "85ef8c00-7851-5e55-b372-db569f771f1b": [
+          "a8cd9eff-34db-40f4-8a77-fc2c773823ed",
+          "7141749d-ad9b-43ba-937c-b5f5952d4c59"
         ]
       }
     }

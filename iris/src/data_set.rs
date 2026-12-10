@@ -145,7 +145,7 @@ mod tests {
     #[tokio::test]
     async fn saved_models_load_and_score_their_test_rows() -> anyhow::Result<()> {
         for (data_set, name) in FILES {
-            let path = format!("{}/models/{name}-1.tutorgraph", env!("CARGO_MANIFEST_DIR"));
+            let path = format!("{}/models/{name}-1.tutor", env!("CARGO_MANIFEST_DIR"));
             let text = std::fs::read_to_string(&path).with_context(|| format!("failed to read {path}"))?;
             let (_, test) = data_set.load_data().await?;
 
@@ -205,7 +205,7 @@ mod tests {
 
         let evaluation = model.evaluate(&test)?;
         for score in evaluation.columns() {
-            let tutor_core::model::ColumnScore::Accuracy { accuracy, .. } = score
+            let tutor_core::utils::ColumnScore::Accuracy { accuracy, .. } = score
                 else { panic!("iris only has enum outputs: {evaluation}") };
             assert!(*accuracy >= 0.9, "{evaluation}");
         }
