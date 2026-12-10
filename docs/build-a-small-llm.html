@@ -1,0 +1,906 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Building a small LLM, step by step</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,500..800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap" rel="stylesheet">
+<style>
+:root {
+  --paper: #E9EDE4;
+  --panel: #F7F9F4;
+  --ink: #1E2A24;
+  --muted: #56665D;
+  --rule: #C6D0C1;
+  --accent: #7A2E63;
+  --accent-soft: #EEDFE8;
+  --cool: #3D6E8C;
+  --warm: #C2703D;
+  --pos: #2F7D4F;
+  --neg: #B23A48;
+  --display: "Archivo", "Arial Narrow", system-ui, sans-serif;
+  --body: "Source Serif 4", Georgia, serif;
+  --mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+code, pre, .chip, input, textarea { font-variant-ligatures: none; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 400 1.125rem/1.65 var(--body);
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent); text-underline-offset: 0.18em; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+
+/* layout */
+.shell { display: grid; grid-template-columns: 15rem minmax(0, 1fr); max-width: 76rem; margin: 0 auto; padding: 0 1.5rem; gap: 3rem; }
+.rail { position: sticky; top: 0; align-self: start; height: 100vh; padding: 2.5rem 0; overflow-y: auto; }
+.rail-title { font: 700 1rem/1.2 var(--display); font-stretch: 115%; margin: 0 0 1.25rem; }
+.rail ol { list-style: none; margin: 0; padding: 0; counter-reset: stage; }
+.rail li { counter-increment: stage; }
+.rail ol a {
+  display: grid; grid-template-columns: 1.75rem 1fr; padding: 0.4rem 0.5rem; margin-left: -0.5rem;
+  color: var(--muted); text-decoration: none; font: 500 0.95rem/1.3 var(--display); border-radius: 4px;
+}
+.rail ol a::before { content: counter(stage); font-variant-numeric: tabular-nums; color: var(--rule); font-weight: 700; }
+.rail ol a:hover { color: var(--ink); }
+.rail ol a[aria-current="true"] { color: var(--ink); background: var(--accent-soft); }
+.rail ol a[aria-current="true"]::before { color: var(--accent); }
+.rail .other { margin-top: 2rem; font: 500 0.9rem/1.4 var(--display); }
+main { padding: 3rem 0 6rem; min-width: 0; }
+.prose { max-width: 40rem; }
+section { padding-top: 4.5rem; }
+
+/* type */
+h1 {
+  font: 800 clamp(2.5rem, 6.2vw, 4.6rem)/0.98 var(--display); font-stretch: 118%;
+  letter-spacing: -0.02em; margin: 0 0 1.25rem; max-width: 14ch;
+}
+.lede { font-size: 1.3rem; line-height: 1.55; color: var(--muted); max-width: 36rem; margin: 0 0 2rem; }
+h2 {
+  font: 750 clamp(1.7rem, 3.2vw, 2.4rem)/1.08 var(--display); font-stretch: 112%;
+  letter-spacing: -0.01em; margin: 0 0 1rem;
+  display: grid; grid-template-columns: 3.25rem 1fr; align-items: baseline;
+}
+h2 .n { color: var(--accent); font-stretch: 100%; }
+h3 { font: 700 1.15rem/1.3 var(--display); font-stretch: 108%; margin: 2rem 0 0.5rem; }
+p { margin: 0 0 1rem; }
+.note { color: var(--muted); font-size: 1rem; }
+code { font: 0.86em var(--mono); background: rgba(30, 42, 36, 0.07); padding: 0.08em 0.3em; border-radius: 3px; }
+pre {
+  font: 0.84rem/1.55 var(--mono); background: var(--ink); color: #E3EADF; padding: 1.1rem 1.25rem;
+  border-radius: 6px; overflow-x: auto; margin: 1rem 0 1.5rem;
+}
+pre code { background: none; padding: 0; font-size: inherit; }
+pre .c { color: #94A89B; }
+pre .k { color: #E7B9D6; }
+
+/* bench: the interactive panels */
+.bench {
+  background: var(--panel); border: 1.5px solid var(--rule); border-left: 5px solid var(--accent);
+  border-radius: 6px; padding: 1.4rem 1.5rem 1.5rem; margin: 1.5rem 0 2rem;
+}
+.bench-title { font: 700 1rem/1.3 var(--display); font-stretch: 108%; margin: 0 0 0.9rem; }
+.controls { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; align-items: center; margin-bottom: 1rem; font: 500 0.95rem/1.3 var(--display); }
+.controls label { display: inline-flex; gap: 0.5rem; align-items: center; }
+input[type="text"], textarea, input[type="number"] {
+  font: 1rem/1.4 var(--mono); color: var(--ink); background: #fff; border: 1.5px solid var(--rule);
+  border-radius: 4px; padding: 0.5rem 0.65rem; width: 100%;
+}
+input[type="number"] { width: 7.5rem; }
+input[type="range"] { accent-color: var(--accent); width: 9rem; }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width: 1.05rem; height: 1.05rem; }
+button {
+  font: 600 0.95rem/1 var(--display); color: var(--panel); background: var(--ink); border: 0;
+  border-radius: 4px; padding: 0.6rem 0.95rem; cursor: pointer;
+}
+button.quiet { background: transparent; color: var(--ink); border: 1.5px solid var(--rule); }
+button[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
+output, .readout { font: 600 0.95rem/1.3 var(--display); font-variant-numeric: tabular-nums; }
+.seg { display: inline-flex; border: 1.5px solid var(--rule); border-radius: 5px; overflow: hidden; }
+.seg button { border-radius: 0; background: transparent; color: var(--ink); }
+.seg button + button { border-left: 1.5px solid var(--rule); }
+.seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+
+/* token chips: the shared visual thread */
+.chips { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: flex-end; min-height: 2.2rem; }
+.chip {
+  display: inline-flex; flex-direction: column; align-items: center; font: 0.95rem/1.2 var(--mono);
+  padding: 0.25rem 0.45rem 0.15rem; border-radius: 4px; white-space: pre; color: var(--ink);
+  transition: opacity 0.15s;
+}
+.chip small { font-size: 0.66rem; color: rgba(30, 42, 36, 0.6); font-variant-numeric: tabular-nums; }
+.chip.unk { background: repeating-linear-gradient(45deg, #fff, #fff 4px, #E5E9E2 4px, #E5E9E2 8px); border: 1px dashed var(--muted); }
+.chip.special { background: var(--ink); color: var(--panel); }
+.chip.special small { color: rgba(247, 249, 244, 0.7); }
+.chip.dim { opacity: 0.28; }
+
+/* bars */
+.bars { display: grid; gap: 0.3rem; }
+.bar { display: grid; grid-template-columns: 5.5rem 1fr 3.6rem; gap: 0.6rem; align-items: center; font: 0.9rem/1.2 var(--mono); }
+.bar .track { height: 1.1rem; background: rgba(30, 42, 36, 0.06); border-radius: 3px; position: relative; overflow: hidden; }
+.bar .fill { position: absolute; inset: 0 auto 0 0; background: var(--accent); border-radius: 3px; transition: width 0.2s; }
+.bar .ghost { position: absolute; inset: 0 auto 0 0; background: rgba(122, 46, 99, 0.18); border-radius: 3px; }
+.bar .val { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+
+/* hero */
+.hero-bench { border-left-width: 1.5px; padding: 1.5rem; }
+.hero-text { font: 1.5rem/1.5 var(--mono); min-height: 4.5rem; word-break: break-word; }
+.hero-text .gen { color: var(--accent); background: var(--accent-soft); }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 1.75rem; }
+@media (max-width: 760px) { .hero-grid { grid-template-columns: 1fr; } }
+
+/* matrices */
+.matrix { display: grid; gap: 2px; font: 0.78rem/1 var(--mono); }
+.matrix .cell { aspect-ratio: 1; border-radius: 2px; }
+.matrix .lab { display: flex; align-items: center; justify-content: flex-end; padding-right: 0.4rem; white-space: nowrap; overflow: hidden; }
+.matrix .collab { writing-mode: vertical-rl; transform: rotate(180deg); justify-content: flex-start; padding: 0.3rem 0; height: 4.5rem; display: flex; align-items: center; }
+.matrix button.lab { background: none; color: var(--ink); font: inherit; padding: 0 0.4rem 0 0; border-radius: 2px; }
+.matrix button.lab[aria-pressed="true"] { color: var(--accent); font-weight: 600; }
+.masked { background: repeating-linear-gradient(45deg, transparent, transparent 3px, rgba(30, 42, 36, 0.12) 3px, rgba(30, 42, 36, 0.12) 5px); }
+
+.emb { display: grid; gap: 2px; font: 0.85rem/1 var(--mono); }
+.emb .cell { height: 1.5rem; border-radius: 2px; }
+
+table { border-collapse: collapse; width: 100%; font-size: 1rem; margin: 1rem 0 1.5rem; }
+th, td { text-align: left; padding: 0.55rem 0.75rem 0.55rem 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+th { font: 700 0.95rem/1.3 var(--display); }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.have { color: var(--pos); font-weight: 600; }
+.need { color: var(--neg); font-weight: 600; }
+
+.split { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1.5rem; }
+.stagebar { display: grid; gap: 0.25rem; margin-top: 0.75rem; }
+.stagebar .row { display: grid; grid-template-columns: 9rem 1fr 4.5rem; gap: 0.6rem; align-items: center; font: 500 0.9rem/1.2 var(--display); }
+.stagebar .row .track { height: 0.9rem; background: rgba(30, 42, 36, 0.06); border-radius: 3px; overflow: hidden; }
+.stagebar .row .fill { height: 100%; background: var(--accent); }
+.stagebar .row .v { text-align: right; font-variant-numeric: tabular-nums; }
+.big { font: 800 2.4rem/1 var(--display); font-stretch: 115%; font-variant-numeric: tabular-nums; }
+
+.steps { list-style: none; padding: 0; margin: 1rem 0; counter-reset: s; display: grid; gap: 1rem; }
+.steps li { counter-increment: s; display: grid; grid-template-columns: 2.25rem 1fr; }
+.steps li::before { content: counter(s); font: 800 1.4rem/1.2 var(--display); color: var(--accent); }
+.steps strong { font-family: var(--display); }
+
+svg text { font: 12px var(--display); fill: var(--muted); }
+
+@media (max-width: 900px) {
+  .shell { grid-template-columns: 1fr; gap: 0; }
+  .rail { display: none; }
+  h2 { grid-template-columns: 2.5rem 1fr; }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <nav class="rail" aria-label="Stages">
+    <p class="rail-title">Small LLM</p>
+    <ol>
+      <li><a href="#tokens">Tokens</a></li>
+      <li><a href="#embeddings">Embeddings</a></li>
+      <li><a href="#attention">Attention</a></li>
+      <li><a href="#block">The block</a></li>
+      <li><a href="#loss">Next-token loss</a></li>
+      <li><a href="#training">Training</a></li>
+      <li><a href="#sampling">Sampling</a></li>
+      <li><a href="#chat">Making it chat</a></li>
+      <li><a href="#tutor">In tutor</a></li>
+    </ol>
+    <p class="other"><a href="text-classifier.html">The text classifier guide</a></p>
+  </nav>
+
+  <main>
+    <header>
+      <h1>Building a small LLM, step by step</h1>
+      <p class="lede">A language model guesses the next piece of text, appends it, and guesses again. Everything below is what you need to make that guess good, from raw text to a model that answers questions like early ChatGPT.</p>
+
+      <div class="bench hero-bench">
+        <div class="hero-grid">
+          <div>
+            <label class="bench-title" for="hero-input">Type the start of a sentence</label>
+            <input id="hero-input" type="text" value="the cat sa" autocomplete="off" spellcheck="false">
+            <p class="hero-text" id="hero-text" aria-live="polite"></p>
+            <div class="controls">
+              <button id="hero-gen">Write 60 more letters</button>
+              <button id="hero-reset" class="quiet">Clear the writing</button>
+              <label>Temperature <input id="hero-temp" type="range" min="0.2" max="2" step="0.1" value="0.8"> <output id="hero-temp-out">0.8</output></label>
+            </div>
+          </div>
+          <div>
+            <p class="bench-title">Likely next letters</p>
+            <div class="bars" id="hero-bars" aria-live="polite"></div>
+          </div>
+        </div>
+        <p class="note" style="margin:1rem 0 0">This toy counts which letter follows each pair of letters in a few paragraphs of text. A real LLM makes the same kind of guess, but a transformer replaces the count table and looks back thousands of tokens instead of two letters.</p>
+      </div>
+    </header>
+
+    <section id="tokens">
+      <h2><span class="n">1</span>Turn text into tokens</h2>
+      <div class="prose">
+        <p>The network only sees integers. A <strong>tokenizer</strong> splits text into pieces and gives each piece an ID from a fixed vocabulary. The choice is a trade-off:</p>
+        <ul>
+          <li><strong>Characters</strong> (or bytes) need a tiny vocabulary and never meet an unknown word, but sequences get long.</li>
+          <li><strong>Whole words</strong> give short sequences, but any word not seen in training becomes <code>&lt;unk&gt;</code>.</li>
+          <li><strong>Subwords</strong> (byte-pair encoding, BPE) start from characters and repeatedly merge the most frequent neighbouring pair. Common words become one token and rare words break into pieces. GPT-2 uses 50,257 BPE tokens.</li>
+        </ul>
+        <p>The <span lang="en">␣</span> mark below stands for the space before a word, like GPT-2's <code>Ġ</code>.</p>
+      </div>
+      <div class="bench">
+        <label class="bench-title" for="tok-input">Text to tokenize</label>
+        <input id="tok-input" type="text" value="the cat sat on the warm mat, then wandered off" autocomplete="off" spellcheck="false">
+        <div class="controls" style="margin-top:1rem">
+          <div class="seg" role="group" aria-label="Tokenizer">
+            <button data-mode="char" aria-pressed="false">Characters</button>
+            <button data-mode="word" aria-pressed="false">Words</button>
+            <button data-mode="bpe" aria-pressed="true">Subwords (BPE)</button>
+          </div>
+          <label id="merge-label">Merges learned <input id="tok-merges" type="range" min="0" max="200" step="1" value="60"> <output id="tok-merges-out">60</output></label>
+        </div>
+        <div class="chips" id="tok-chips" aria-live="polite"></div>
+        <p class="readout" id="tok-stats" style="margin-top:0.9rem"></p>
+        <p class="note" id="tok-merge-list" style="margin:0.5rem 0 0"></p>
+      </div>
+      <div class="prose">
+        <p><strong>What you need:</strong> a training corpus, a tokenizer trained on it (or a byte-level one with vocab 256, the simplest start), and an <code>encode</code>/<code>decode</code> pair that round-trips exactly.</p>
+      </div>
+    </section>
+
+    <section id="embeddings">
+      <h2><span class="n">2</span>Give each token a vector</h2>
+      <div class="prose">
+        <p>An <strong>embedding table</strong> has one learned row of <code>d</code> numbers per vocabulary entry. Looking up a token ID returns its row. It's the same maths as a weights layer applied to a one-hot input, but done as a lookup.</p>
+        <p>Attention, coming next, has no built-in sense of order, so each position also gets a <strong>position vector</strong> that's added to the token vector. GPT-2 learns one row per position up to its context length. Newer models rotate the vectors instead (RoPE).</p>
+      </div>
+      <div class="bench">
+        <p class="bench-title">The first 8 tokens of your text, as 16-number vectors</p>
+        <div class="controls">
+          <div class="seg" role="group" aria-label="Vector shown">
+            <button data-emb="tok" aria-pressed="false">Token vector</button>
+            <button data-emb="pos" aria-pressed="false">Position vector</button>
+            <button data-emb="sum" aria-pressed="true">Sum, what block 1 sees</button>
+          </div>
+        </div>
+        <div class="emb" id="emb-grid"></div>
+        <p class="note" style="margin:0.9rem 0 0">Orange is positive, blue is negative. The token vectors here are random, as they are before training. Notice that the same token at two positions gets the same token vector but a different sum.</p>
+      </div>
+    </section>
+
+    <section id="attention">
+      <h2><span class="n">3</span>Let tokens look back: causal self-attention</h2>
+      <div class="prose">
+        <p>Attention is the only place where information moves between positions. Every token makes three vectors from its own embedding with learned weights: a <strong>query</strong> (what am I looking for), a <strong>key</strong> (what do I contain) and a <strong>value</strong> (what I pass on).</p>
+        <p>Each token scores every token with <code>query · key / √d</code>, turns the scores into weights with softmax, and takes the weighted sum of the values. A <strong>causal mask</strong> blocks every token from seeing later ones. Without it, the model could cheat by reading the answer it is meant to predict.</p>
+        <p>Real models run several <strong>heads</strong> side by side, each with its own query, key and value weights, and join their outputs.</p>
+      </div>
+      <div class="bench">
+        <label class="bench-title" for="att-input">Sentence (split on spaces, up to 10 words)</label>
+        <input id="att-input" type="text" value="the cat sat on the mat because it was warm" autocomplete="off" spellcheck="false">
+        <div class="controls" style="margin-top:1rem">
+          <label><input id="att-mask" type="checkbox" checked> Causal mask</label>
+          <span class="note">Choose a row to see where that word looks.</span>
+        </div>
+        <div style="overflow-x:auto"><div class="matrix" id="att-grid"></div></div>
+        <p class="bench-title" style="margin-top:1.25rem" id="att-caption"></p>
+        <div class="chips" id="att-chips"></div>
+        <p class="note" style="margin:0.9rem 0 0">These weights come from random query and key weights, so the pattern means nothing yet. Training shapes them. A trained head might, for example, link "it" back to "mat".</p>
+      </div>
+    </section>
+
+    <section id="block">
+      <h2><span class="n">4</span>Stack transformer blocks</h2>
+      <div class="prose">
+        <p>One block is attention followed by a small two-layer network (an <strong>MLP</strong>) that works on each token on its own:</p>
+<pre><code>h   = x + Attention(LayerNorm(x))      <span class="c">// mix information between tokens</span>
+out = h + MLP(LayerNorm(h))            <span class="c">// MLP: d→4d, GELU, 4d→d</span></code></pre>
+        <p>The <code>x +</code> and <code>h +</code> are <strong>residual connections</strong>. Each block adds a correction to the running signal instead of replacing it, which is what lets dozens of blocks train. <strong>LayerNorm</strong> rescales each token's vector to mean 0 and variance 1 so values stay in a stable range.</p>
+        <p>After the last block comes a final LayerNorm and an <strong>output head</strong>: a weights layer from <code>d</code> to the vocabulary size, giving one score (logit) per possible next token. GPT-2 reuses the embedding table here ("tied" weights).</p>
+      </div>
+      <div class="bench">
+        <p class="bench-title">Parameter calculator</p>
+        <div class="controls">
+          <button class="quiet" data-preset="tiny">Tiny byte model</button>
+          <button class="quiet" data-preset="gpt1">GPT-1 (2018)</button>
+          <button class="quiet" data-preset="gpt2">GPT-2 small</button>
+          <button class="quiet" data-preset="gpt2xl">GPT-2 XL</button>
+        </div>
+        <div class="controls">
+          <label>Vocab <input type="number" id="p-vocab" min="2" value="256"></label>
+          <label>Context <input type="number" id="p-ctx" min="1" value="64"></label>
+          <label>Width d <input type="number" id="p-d" min="1" value="128"></label>
+          <label>Blocks <input type="number" id="p-l" min="1" value="4"></label>
+          <label>Heads <input type="number" id="p-h" min="1" value="4"></label>
+          <label><input type="checkbox" id="p-tied" checked> Tie head to embeddings</label>
+        </div>
+        <div class="split">
+          <div>
+            <p class="big" id="p-total" aria-live="polite"></p>
+            <p class="note" id="p-heads-note" style="margin:0.25rem 0 0"></p>
+            <div class="stagebar" id="p-bars"></div>
+          </div>
+          <div>
+            <table>
+              <tbody id="p-extra"></tbody>
+            </table>
+          </div>
+        </div>
+        <p class="note" style="margin:0.5rem 0 0">Per block: attention has 4d² + 4d weights, the MLP has 8d² + 5d, and the two LayerNorms have 4d. Training memory assumes 32-bit floats with AdamW (weights, gradients and two moment estimates).</p>
+      </div>
+    </section>
+
+    <section id="loss">
+      <h2><span class="n">5</span>Score every position: next-token loss</h2>
+      <div class="prose">
+        <p>Training needs no labels: the text is its own answer key. Take a window of tokens, use it as the input, and use the same window <strong>shifted left by one</strong> as the targets. Thanks to the causal mask, one forward pass trains every position at once.</p>
+      </div>
+      <table>
+        <thead><tr><th>Position</th><th class="num">1</th><th class="num">2</th><th class="num">3</th><th class="num">4</th><th class="num">5</th></tr></thead>
+        <tbody>
+          <tr><th>Input sees</th><td class="num">the</td><td class="num">the cat</td><td class="num">the cat sat</td><td class="num">… sat on</td><td class="num">… on the</td></tr>
+          <tr><th>Target</th><td class="num">cat</td><td class="num">sat</td><td class="num">on</td><td class="num">the</td><td class="num">mat</td></tr>
+        </tbody>
+      </table>
+      <div class="prose">
+        <p>Softmax turns the head's logits into probabilities. The loss is <strong>cross-entropy</strong>: minus the log of the probability given to the true next token, averaged over positions. The gradient of softmax plus cross-entropy is simply <code>probabilities − one_hot(target)</code>.</p>
+      </div>
+      <div class="bench">
+        <div class="controls">
+          <label>Probability given to the right token <input id="l-p" type="range" min="-4" max="0" step="0.01" value="-1"> <output id="l-p-out"></output></label>
+        </div>
+        <p class="big" id="l-loss" aria-live="polite"></p>
+        <p class="note" id="l-base" style="margin:0.5rem 0 0"></p>
+      </div>
+    </section>
+
+    <section id="training">
+      <h2><span class="n">6</span>Train it</h2>
+      <div class="prose">
+        <p>The loop is the one you already have: sample a batch, run forward, compute the loss, run backward, step. Transformers are fussier about the step, so you need:</p>
+        <ul>
+          <li><strong>AdamW</strong>: Adam with weight decay applied directly to the weights. Typical settings are β₁ 0.9, β₂ 0.95, and decay 0.1 on matrices but not on biases or LayerNorm.</li>
+          <li><strong>Learning-rate warmup and decay</strong>: ramp up from zero, then follow a cosine curve down. Starting at full rate often blows up the early, untrained attention.</li>
+          <li><strong>Gradient clipping</strong>: scale the whole gradient down if its norm passes 1.0.</li>
+          <li><strong>Random windows</strong>: cut batches of fixed-length windows from the token stream. Hold out some text to measure validation loss.</li>
+          <li><strong>Enough data</strong>: roughly 20 tokens per parameter is a good target (the "Chinchilla" ratio).</li>
+        </ul>
+      </div>
+      <div class="bench">
+        <p class="bench-title">Learning-rate schedule</p>
+        <div class="controls">
+          <label>Total steps <input id="lr-total" type="range" min="1000" max="50000" step="1000" value="10000"> <output id="lr-total-out"></output></label>
+          <label>Warmup steps <input id="lr-warm" type="range" min="0" max="5000" step="100" value="500"> <output id="lr-warm-out"></output></label>
+        </div>
+        <svg id="lr-svg" viewBox="0 0 640 190" width="100%" role="img" aria-label="Learning rate over training steps"></svg>
+      </div>
+    </section>
+
+    <section id="sampling">
+      <h2><span class="n">7</span>Generate text by sampling</h2>
+      <div class="prose">
+        <p>To write, run the prompt through the model, take the logits at the last position, pick a token, append it, and repeat. How you pick shapes the writing:</p>
+        <ul>
+          <li><strong>Temperature</strong> divides the logits before softmax. Low values are safe and repetitive, high values are varied and riskier.</li>
+          <li><strong>Top-k</strong> keeps only the k most likely tokens.</li>
+          <li><strong>Top-p</strong> (nucleus) keeps the smallest set whose probabilities add up to p.</li>
+        </ul>
+        <p>For speed, real systems cache each layer's keys and values (the <strong>KV cache</strong>) so every new token only computes its own row.</p>
+      </div>
+      <div class="bench">
+        <p class="bench-title">The cat sat on the <span id="s-pick" style="color:var(--accent)">___</span></p>
+        <div class="controls">
+          <label>Temperature <input id="s-temp" type="range" min="0.1" max="2" step="0.05" value="1"> <output id="s-temp-out"></output></label>
+          <label>Top-k <input id="s-k" type="range" min="1" max="8" step="1" value="8"> <output id="s-k-out"></output></label>
+          <label>Top-p <input id="s-p" type="range" min="0.1" max="1" step="0.05" value="1"> <output id="s-p-out"></output></label>
+          <button id="s-go">Pick a word</button>
+        </div>
+        <div class="bars" id="s-bars"></div>
+        <p class="note" style="margin:0.9rem 0 0">Pale bars are the plain softmax. Dark bars are what's left to sample from after your settings.</p>
+      </div>
+    </section>
+
+    <section id="chat">
+      <h2><span class="n">8</span>Turn a text predictor into a chat assistant</h2>
+      <div class="prose">
+        <p>A pretrained "base" model only continues text. Ask it <em>What is a token?</em> and it may carry on with <em>What is a coin? What is a…</em>, because lists of questions are common on the web. Early ChatGPT was built in stages on top of a GPT-3.5 base model:</p>
+      </div>
+      <ol class="steps prose">
+        <li><div><strong>Pretrain</strong> on a large amount of general text with next-token loss, as above.</div></li>
+        <li><div><strong>Supervised fine-tuning (SFT).</strong> Keep training on conversations people wrote, formatted with special tokens that mark who is speaking. The loss counts only the assistant's tokens.</div></li>
+        <li><div><strong>Reward model.</strong> People rank several answers to the same prompt. A copy of the model with a single-number head learns to score answers the way they ranked them.</div></li>
+        <li><div><strong>Reinforcement learning from human feedback (RLHF).</strong> The chat model generates answers and gets updated (with PPO) to raise the reward. A penalty keeps it close to the SFT model so it doesn't learn to game the scorer.</div></li>
+      </ol>
+      <div class="prose">
+        <p>For a small home-built model, steps 1 and 2 get you most of the way. Even a few thousand well-formatted conversations teach the turn-taking format.</p>
+      </div>
+      <div class="bench">
+        <p class="bench-title">One SFT example in a chat template</p>
+        <div class="controls">
+          <label><input id="c-mask" type="checkbox" checked> Show only the tokens the loss counts</label>
+        </div>
+        <div class="chips" id="c-chips"></div>
+        <p class="note" style="margin:0.9rem 0 0">The dark chips are special tokens added to the vocabulary. At chat time you feed the template up to <code>&lt;|assistant|&gt;</code> and sample until the model writes <code>&lt;|end|&gt;</code>.</p>
+      </div>
+    </section>
+
+    <section id="tutor">
+      <h2><span class="n">9</span>What tutor has, and what it needs</h2>
+      <div class="prose">
+        <p>Mapped onto the node graph in <code>core/src/nodes</code>. The earlier sketch in <a href="gpt-architecture.md">gpt-architecture.md</a> works through the same pieces for the older <code>Layer</code> system.</p>
+      </div>
+      <table>
+        <thead><tr><th>Piece</th><th>Status</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td>Weights</td><td class="have">Have</td><td>Needs a per-token version that applies one <code>d×d′</code> matrix to every position instead of mixing positions.</td></tr>
+          <tr><td>ReLU (<code>ZeroNegative</code>)</td><td class="have">Have</td><td>Works for the MLP. GPT uses GELU, a smooth variant, but ReLU trains fine at this size.</td></tr>
+          <tr><td>Softmax output for enums</td><td class="have">Have</td><td>Same idea, applied per position over the vocabulary.</td></tr>
+          <tr><td>Text input and tokenizer</td><td class="need">Need</td><td>A converter that turns a text column into a fixed-length window of token IDs.</td></tr>
+          <tr><td>Embedding, position embedding</td><td class="need">Need</td><td>Lookup tables. Gradients only touch the rows that were used.</td></tr>
+          <tr><td>LayerNorm, Add</td><td class="need">Need</td><td><code>Combine</code> joins side by side. Residuals need a node that sums its inputs.</td></tr>
+          <tr><td>Fan-out</td><td class="need">Need</td><td>An output port links to one input (<code>outgoing_links</code> is keyed by port), but residuals need <code>x</code> to feed both LayerNorm and Add. Either a copy node or multi-link ports.</td></tr>
+          <tr><td>Causal attention</td><td class="need">Need</td><td>Q/K/V projections, the masked softmax and its backward pass.</td></tr>
+          <tr><td>Cross-entropy loss</td><td class="need">Need</td><td>The current loss is half squared error. Cross-entropy trains softmax outputs much faster.</td></tr>
+          <tr><td>AdamW, LR schedule, clipping</td><td class="need">Need</td><td>The current step is plain gradient descent.</td></tr>
+        </tbody>
+      </table>
+      <div class="prose">
+        <p>With those in place, a design could read like the data sets in <code>iris-graphs</code>. Proposed API only; none of these builders exist yet:</p>
+      </div>
+<pre><code><span class="c">/// Builds an untrained byte-level GPT.</span>
+<span class="k">pub</span>(crate) <span class="k">fn</span> design_model(ctx: usize, d: usize, heads: usize, blocks: usize) -> anyhow::Result&lt;DesignGraph&gt; {
+    <span class="k">let mut</span> graph = DesignGraph::default();
+
+    <span class="c">// bytes in, one vector per position out</span>
+    <span class="k">let</span> text = graph.add(TextInput::bytes(<span class="k">"text"</span>.to_string(), ctx))?;
+    <span class="k">let</span> tokens = graph.add(Embedding::new(256, d, (text, TextInput::output())))?;
+    <span class="k">let mut</span> x = (graph.add(PositionEmbedding::new(ctx, d, (tokens, Embedding::output())))?, PositionEmbedding::output());
+
+    <span class="c">// each block adds attention, then an MLP, onto the running signal</span>
+    <span class="k">for</span> _ <span class="k">in</span> 0 .. blocks {
+        <span class="k">let</span> fork = graph.add(Fork::new(2, x))?;
+        <span class="k">let</span> norm = graph.add(LayerNorm::new((fork, Fork::output(0))))?;
+        <span class="k">let</span> attn = graph.add(CausalAttention::new(heads, (norm, LayerNorm::output())))?;
+        <span class="k">let</span> h = graph.add(Add::new(&amp;[(fork, Fork::output(1)), (attn, CausalAttention::output())]))?;
+
+        <span class="k">let</span> fork = graph.add(Fork::new(2, (h, Add::output())))?;
+        <span class="k">let</span> norm = graph.add(LayerNorm::new((fork, Fork::output(0))))?;
+        <span class="k">let</span> up = graph.add(TokenWeights::new(4 * d, (norm, LayerNorm::output())))?;
+        <span class="k">let</span> relu = graph.add(ZeroNegative::new((up, TokenWeights::output())))?;
+        <span class="k">let</span> down = graph.add(TokenWeights::new(d, (relu, ZeroNegative::output())))?;
+        x = (graph.add(Add::new(&amp;[(fork, Fork::output(1)), (down, TokenWeights::output())]))?, Add::output());
+    }
+
+    <span class="c">// one score per byte at every position</span>
+    <span class="k">let</span> norm = graph.add(LayerNorm::new(x))?;
+    <span class="k">let</span> head = graph.add(TokenWeights::new(256, (norm, LayerNorm::output())))?;
+    graph.add(NextTokenOutput::new(<span class="k">"text"</span>.to_string(), (head, TokenWeights::output())))?;
+
+    Ok(graph)
+}</code></pre>
+    </section>
+  </main>
+</div>
+
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const h = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "style") e.style.cssText = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k in e && k !== "list") e[k] = v;
+    else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+};
+function mulberry32(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function hashStr(s) { let x = 2166136261; for (const c of s) { x ^= c.codePointAt(0); x = Math.imul(x, 16777619); } return x >>> 0; }
+function gauss(rng) { const u = Math.max(rng(), 1e-9), v = rng(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+function softmax(xs) {
+  const m = Math.max(...xs.filter(Number.isFinite));
+  const e = xs.map(x => Number.isFinite(x) ? Math.exp(x - m) : 0);
+  const s = e.reduce((a, b) => a + b, 0);
+  return e.map(v => v / s);
+}
+const PALETTE = ["#F2C5A0", "#BFD8B8", "#C9C3E6", "#F4E19C", "#A9D3DE", "#E8B4C8", "#D9D1C3", "#B9C9E8"];
+const tokColor = t => PALETTE[hashStr(t) % PALETTE.length];
+function chip(text, id, cls = "") {
+  const c = h("span", { className: "chip " + cls }, text, id != null ? h("small", {}, String(id)) : null);
+  if (!cls.includes("unk") && !cls.includes("special")) c.style.background = tokColor(text);
+  return c;
+}
+function diverge(v, scale = 1.6) {
+  const t = Math.max(-1, Math.min(1, v / scale));
+  const [r, g, b] = t >= 0 ? [194, 112, 61] : [61, 110, 140];
+  const a = Math.abs(t);
+  return `rgb(${Math.round(255 + (r - 255) * a)},${Math.round(255 + (g - 255) * a)},${Math.round(255 + (b - 255) * a)})`;
+}
+const fmt = n => n >= 1e9 ? (n / 1e9).toFixed(2) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(Math.round(n));
+const fmtBytes = n => n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : (n / 1e3).toFixed(1) + " kB";
+
+/* ---------- corpus and letter model (hero) ---------- */
+const CORPUS = `the cat sat on the mat. the dog sat on the rug. a small model learns to guess the next letter.
+it reads the text one piece at a time and keeps score of what came before. when the guess is wrong the
+weights move a little. after many passes the guesses get better. the cat likes the warm mat by the door.
+the dog likes the long walk in the park. we train the model on stories and notes and letters. then we ask
+it to write and it writes one letter after another. some words show up often, like the and and and of.
+other words are rare. a good model knows which letters tend to follow which. it does not know what a cat
+is, but it knows that cat often comes after the. the sun was warm and the cat sat in the sun. the dog ran
+to the cat and the cat ran up the tree. later the cat came down and sat on the mat again. the model
+watched the words go by and learned that sat is often followed by on, and on is often followed by the.
+there is no magic in this, only counting and small changes, done many thousands of times.`.replace(/\s+/g, " ").trim();
+
+const uni = {}, bi = {}, tri = {};
+for (let i = 0; i < CORPUS.length; i++) {
+  const c = CORPUS[i];
+  uni[c] = (uni[c] || 0) + 1;
+  if (i >= 1) { const k = CORPUS[i - 1]; (bi[k] ??= {})[c] = (bi[k][c] || 0) + 1; }
+  if (i >= 2) { const k = CORPUS.slice(i - 2, i); (tri[k] ??= {})[c] = (tri[k][c] || 0) + 1; }
+}
+const CHARS = Object.keys(uni);
+const norm = o => { if (!o) return null; const s = Object.values(o).reduce((a, b) => a + b, 0); const r = {}; for (const k in o) r[k] = o[k] / s; return r; };
+const UNI = norm(uni);
+function nextDist(ctx) {
+  ctx = ctx.toLowerCase();
+  const t = ctx.length >= 2 ? norm(tri[ctx.slice(-2)]) : null;
+  const b = ctx.length >= 1 ? norm(bi[ctx.slice(-1)]) : null;
+  const w = [t ? 0.8 : 0, b ? 0.17 : 0, 0.03];
+  const tot = w[0] + w[1] + w[2];
+  const p = {};
+  for (const c of CHARS) p[c] = ((t?.[c] || 0) * w[0] + (b?.[c] || 0) * w[1] + UNI[c] * w[2]) / tot;
+  return p;
+}
+function sampleFrom(p, temp, rng = Math.random) {
+  const keys = Object.keys(p);
+  const w = keys.map(k => Math.pow(p[k], 1 / temp));
+  const s = w.reduce((a, b) => a + b, 0);
+  let r = rng() * s;
+  for (let i = 0; i < keys.length; i++) { r -= w[i]; if (r <= 0) return keys[i]; }
+  return keys[keys.length - 1];
+}
+const showChar = c => c === " " ? "␣ space" : c;
+
+const heroInput = $("#hero-input"), heroText = $("#hero-text"), heroBars = $("#hero-bars");
+let generated = "";
+function renderHero() {
+  const base = heroInput.value;
+  heroText.replaceChildren(base, generated ? h("span", { className: "gen" }, generated) : "");
+  const p = nextDist(base + generated);
+  const top = Object.entries(p).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const max = top[0][1];
+  heroBars.replaceChildren(...top.map(([c, v]) => h("div", { className: "bar" },
+    h("span", {}, showChar(c)),
+    h("span", { className: "track" }, h("span", { className: "fill", style: `width:${(v / max) * 100}%` })),
+    h("span", { className: "val" }, (v * 100).toFixed(1) + "%"))));
+}
+heroInput.addEventListener("input", () => { generated = ""; renderHero(); });
+$("#hero-temp").addEventListener("input", e => { $("#hero-temp-out").value = e.target.value; });
+$("#hero-gen").addEventListener("click", () => {
+  const temp = parseFloat($("#hero-temp").value);
+  for (let i = 0; i < 60; i++) generated += sampleFrom(nextDist(heroInput.value + generated), temp);
+  renderHero();
+});
+$("#hero-reset").addEventListener("click", () => { generated = ""; renderHero(); });
+renderHero();
+
+/* ---------- tokenizers ---------- */
+const WORDS = CORPUS.toLowerCase().replace(/[.,]/g, " ").split(" ").filter(Boolean);
+const WORD_VOCAB = [...new Set(WORDS)].sort();
+function trainBPE(words, n) {
+  const freq = new Map();
+  for (const w of words) freq.set(w, (freq.get(w) || 0) + 1);
+  const list = [...freq].map(([w, c]) => ({ sym: ["␣", ...w], c }));
+  const merges = [];
+  for (let m = 0; m < n; m++) {
+    const pairs = new Map();
+    for (const w of list) for (let i = 0; i < w.sym.length - 1; i++) {
+      const k = w.sym[i] + "\u0000" + w.sym[i + 1];
+      pairs.set(k, (pairs.get(k) || 0) + w.c);
+    }
+    let best = null, bc = 1;
+    for (const [k, v] of pairs) if (v > bc) { bc = v; best = k; }
+    if (!best) break;
+    const [a, b] = best.split("\u0000");
+    merges.push([a, b]);
+    for (const w of list) {
+      const s = [];
+      for (let i = 0; i < w.sym.length; i++) {
+        if (i < w.sym.length - 1 && w.sym[i] === a && w.sym[i + 1] === b) { s.push(a + b); i++; } else s.push(w.sym[i]);
+      }
+      w.sym = s;
+    }
+  }
+  return merges;
+}
+const MERGES = trainBPE(WORDS, 200);
+$("#tok-merges").max = MERGES.length;
+const BASE_SYMBOLS = ["␣", ...[...new Set(WORDS.join(""))].sort(), ".", ",", "!", "?"];
+const rankCache = new Map();
+function ranks(n) {
+  if (!rankCache.has(n)) {
+    const r = new Map();
+    for (let i = 0; i < n; i++) r.set(MERGES[i][0] + "\u0000" + MERGES[i][1], i);
+    rankCache.set(n, r);
+  }
+  return rankCache.get(n);
+}
+function bpeWord(w, n) {
+  const s = /^[a-z0-9']/.test(w) ? ["␣", ...w] : [...w];
+  const r = ranks(n);
+  for (;;) {
+    let bi = -1, br = Infinity;
+    for (let i = 0; i < s.length - 1; i++) {
+      const x = r.get(s[i] + "\u0000" + s[i + 1]);
+      if (x !== undefined && x < br) { br = x; bi = i; }
+    }
+    if (bi < 0) break;
+    s.splice(bi, 2, s[bi] + s[bi + 1]);
+  }
+  return s;
+}
+function bpeVocab(n) { return [...BASE_SYMBOLS, ...MERGES.slice(0, n).map(([a, b]) => a + b)]; }
+function splitWords(text) { return text.toLowerCase().match(/[a-z0-9']+|[^\sa-z0-9']/g) || []; }
+function tokenize(text, mode, n) {
+  if (mode === "char") return [...text].map(c => ({ t: c === " " ? "␣" : c, id: c.codePointAt(0) }));
+  if (mode === "word") return splitWords(text).map(w => { const i = WORD_VOCAB.indexOf(w); return i < 0 ? { t: w, id: "unk", unk: true } : { t: w, id: i }; });
+  const vocab = bpeVocab(n);
+  const out = [];
+  for (const w of splitWords(text)) for (const p of bpeWord(w, n)) {
+    const i = vocab.indexOf(p);
+    out.push(i < 0 ? { t: p, id: "unk", unk: true } : { t: p, id: i });
+  }
+  return out;
+}
+
+let tokMode = "bpe";
+function renderTok() {
+  const text = $("#tok-input").value;
+  const n = +$("#tok-merges").value;
+  $("#tok-merges-out").value = n;
+  $("#merge-label").hidden = tokMode !== "bpe";
+  const toks = tokenize(text, tokMode, n);
+  $("#tok-chips").replaceChildren(...toks.map(t => chip(t.t, t.unk ? "<unk>" : t.id, t.unk ? "unk" : "")));
+  const vocab = tokMode === "char" ? "256 (bytes)" : tokMode === "word" ? WORD_VOCAB.length + 1 + " (corpus words + <unk>)" : bpeVocab(n).length;
+  const unk = toks.filter(t => t.unk).length;
+  $("#tok-stats").textContent = `${toks.length} tokens from ${text.length} characters. Vocabulary: ${vocab}.` + (unk ? ` ${unk} unknown.` : "");
+  $("#tok-merge-list").textContent = tokMode === "bpe" && n > 0
+    ? "Latest merges: " + MERGES.slice(Math.max(0, n - 6), n).map(([a, b]) => `${a} + ${b}`).join(",  ")
+    : "";
+  renderEmb();
+}
+$$("[data-mode]").forEach(b => b.addEventListener("click", () => {
+  tokMode = b.dataset.mode;
+  $$("[data-mode]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+  renderTok();
+}));
+$("#tok-input").addEventListener("input", renderTok);
+$("#tok-merges").addEventListener("input", renderTok);
+
+/* ---------- embeddings ---------- */
+const D = 16;
+const tokVec = t => { const r = mulberry32(hashStr("tok:" + t)); return Array.from({ length: D }, () => gauss(r) * 0.8); };
+const posVec = i => Array.from({ length: D }, (_, j) => { const k = Math.floor(j / 2); const f = i / Math.pow(100, (2 * k) / D); return j % 2 ? Math.cos(f) : Math.sin(f); });
+let embMode = "sum";
+function renderEmb() {
+  const toks = tokenize($("#tok-input").value, "bpe", +$("#tok-merges").value).slice(0, 8);
+  const grid = $("#emb-grid");
+  grid.style.gridTemplateColumns = `7rem repeat(${D}, minmax(0.9rem, 1fr))`;
+  const kids = [];
+  toks.forEach((t, i) => {
+    kids.push(h("span", { style: "display:flex;align-items:center;gap:.4rem" }, h("span", { className: "note", style: "font-family:var(--display);width:1.1rem" }, String(i)), chip(t.t)));
+    const tv = tokVec(t.t), pv = posVec(i);
+    const v = embMode === "tok" ? tv : embMode === "pos" ? pv : tv.map((x, j) => x + pv[j]);
+    v.forEach(x => kids.push(h("span", { className: "cell", title: x.toFixed(2), style: `background:${diverge(x)}` })));
+  });
+  grid.replaceChildren(...kids);
+}
+$$("[data-emb]").forEach(b => b.addEventListener("click", () => {
+  embMode = b.dataset.emb;
+  $$("[data-emb]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+  renderEmb();
+}));
+renderTok();
+
+/* ---------- attention ---------- */
+const DK = 8;
+const wRng = mulberry32(7);
+const WQ = Array.from({ length: D }, () => Array.from({ length: DK }, () => gauss(wRng) * 0.6));
+const WK = Array.from({ length: D }, () => Array.from({ length: DK }, () => gauss(wRng) * 0.6));
+const project = (x, W) => Array.from({ length: DK }, (_, j) => x.reduce((s, xi, i) => s + xi * W[i][j], 0));
+let attRow = null;
+function renderAtt() {
+  const words = $("#att-input").value.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 10);
+  const n = words.length;
+  const grid = $("#att-grid");
+  if (!n) { grid.replaceChildren(); $("#att-chips").replaceChildren(); $("#att-caption").textContent = ""; return; }
+  if (attRow == null || attRow >= n) attRow = n - 1;
+  const xs = words.map((w, i) => tokVec(w).map((v, j) => v + posVec(i)[j]));
+  const qs = xs.map(x => project(x, WQ)), ks = xs.map(x => project(x, WK));
+  const masked = $("#att-mask").checked;
+  const weights = qs.map((q, i) => softmax(ks.map((k, j) => (masked && j > i) ? -Infinity : q.reduce((s, qv, t) => s + qv * k[t], 0) / Math.sqrt(DK))));
+  grid.style.gridTemplateColumns = `6rem repeat(${n}, 2rem)`;
+  const kids = [h("span", {})];
+  words.forEach(w => kids.push(h("span", { className: "lab collab" }, w)));
+  weights.forEach((row, i) => {
+    kids.push(h("button", { className: "lab", "aria-pressed": String(i === attRow), onclick: () => { attRow = i; renderAtt(); } }, words[i]));
+    row.forEach((v, j) => {
+      const off = masked && j > i;
+      kids.push(h("span", {
+        className: "cell" + (off ? " masked" : ""),
+        title: off ? "masked" : `${words[i]} → ${words[j]}: ${(v * 100).toFixed(0)}%`,
+        style: off ? "" : `background:rgba(122,46,99,${0.08 + v * 0.92});${i === attRow ? "outline:2px solid var(--ink);outline-offset:-1px" : ""}`
+      }));
+    });
+  });
+  grid.replaceChildren(...kids);
+  $("#att-caption").textContent = `Where "${words[attRow]}" (position ${attRow + 1}) takes its information from`;
+  $("#att-chips").replaceChildren(...words.map((w, j) => {
+    const v = weights[attRow][j];
+    const c = chip(w, (v * 100).toFixed(0) + "%");
+    c.style.opacity = String(0.2 + 0.8 * Math.min(1, v * 2.2));
+    return c;
+  }));
+}
+$("#att-input").addEventListener("input", () => { attRow = null; renderAtt(); });
+$("#att-mask").addEventListener("change", renderAtt);
+renderAtt();
+
+/* ---------- parameter calculator ---------- */
+const PRESETS = {
+  tiny: [256, 64, 128, 4, 4, true],
+  gpt1: [40478, 512, 768, 12, 12, true],
+  gpt2: [50257, 1024, 768, 12, 12, true],
+  gpt2xl: [50257, 1024, 1600, 48, 25, true]
+};
+const pIds = ["p-vocab", "p-ctx", "p-d", "p-l", "p-h"];
+$$("[data-preset]").forEach(b => b.addEventListener("click", () => {
+  const p = PRESETS[b.dataset.preset];
+  pIds.forEach((id, i) => { $("#" + id).value = p[i]; });
+  $("#p-tied").checked = p[5];
+  renderParams();
+}));
+function renderParams() {
+  const [V, T, d, L, H] = pIds.map(id => Math.max(1, Math.floor(+$("#" + id).value || 1)));
+  const parts = [
+    ["Token embeddings", V * d],
+    ["Positions", T * d],
+    ["Attention", L * (4 * d * d + 4 * d)],
+    ["MLP", L * (8 * d * d + 5 * d)],
+    ["LayerNorms", L * 4 * d + 2 * d],
+    ["Output head", $("#p-tied").checked ? 0 : V * d]
+  ];
+  const total = parts.reduce((s, p) => s + p[1], 0);
+  $("#p-total").textContent = fmt(total) + " parameters";
+  $("#p-heads-note").textContent = d % H ? `Width ${d} doesn't split evenly into ${H} heads.` : `${H} heads of ${d / H} numbers each.`;
+  $("#p-bars").replaceChildren(...parts.map(([name, v]) => h("div", { className: "row" },
+    h("span", {}, name),
+    h("span", { className: "track" }, h("span", { className: "fill", style: `display:block;width:${(v / total) * 100}%` })),
+    h("span", { className: "v" }, v ? fmt(v) : "shared"))));
+  const tokens = 20 * total;
+  const rows = [
+    ["Weights in memory (fp32)", fmtBytes(total * 4)],
+    ["Training memory with AdamW", fmtBytes(total * 16) + " + activations"],
+    ["Tokens to train well (×20)", fmt(tokens)],
+    ["Training compute (6 × params × tokens)", (6 * total * tokens).toExponential(1) + " FLOPs"],
+    ["Loss of a random guess, ln(vocab)", Math.log(V).toFixed(2)]
+  ];
+  $("#p-extra").replaceChildren(...rows.map(([a, b]) => h("tr", {}, h("td", {}, a), h("td", { className: "num" }, b))));
+  renderLoss();
+}
+pIds.forEach(id => $("#" + id).addEventListener("input", renderParams));
+$("#p-tied").addEventListener("change", renderParams);
+
+/* ---------- loss ---------- */
+function renderLoss() {
+  const p = Math.pow(10, +$("#l-p").value);
+  $("#l-p-out").value = p >= 0.01 ? (p * 100).toFixed(1) + "%" : p.toExponential(1);
+  $("#l-loss").textContent = "Loss " + (-Math.log(p)).toFixed(3);
+  const V = Math.max(2, +$("#p-vocab").value || 2);
+  $("#l-base").textContent = `With the calculator's vocabulary of ${V.toLocaleString()}, a model guessing uniformly gives every token ${(100 / V).toPrecision(2)}% and scores ${Math.log(V).toFixed(2)}. Training starts near there and works down.`;
+}
+$("#l-p").addEventListener("input", renderLoss);
+renderParams();
+
+/* ---------- learning-rate schedule ---------- */
+function renderLR() {
+  const total = +$("#lr-total").value, warm = Math.min(+$("#lr-warm").value, total);
+  $("#lr-total-out").value = total.toLocaleString();
+  $("#lr-warm-out").value = warm.toLocaleString();
+  const W = 640, H = 190, pl = 46, pr = 12, pt = 12, pb = 28;
+  const peak = 3e-4, min = 3e-5;
+  const lr = s => s < warm ? peak * s / Math.max(1, warm) : min + (peak - min) * 0.5 * (1 + Math.cos(Math.PI * (s - warm) / Math.max(1, total - warm)));
+  const x = s => pl + (s / total) * (W - pl - pr), y = v => pt + (1 - v / peak) * (H - pt - pb);
+  let d = "";
+  for (let i = 0; i <= 200; i++) { const s = (i / 200) * total; d += (i ? "L" : "M") + x(s).toFixed(1) + " " + y(lr(s)).toFixed(1); }
+  const svg = $("#lr-svg");
+  svg.innerHTML = `
+    <line x1="${pl}" y1="${H - pb}" x2="${W - pr}" y2="${H - pb}" stroke="#C6D0C1"/>
+    <line x1="${pl}" y1="${pt}" x2="${pl}" y2="${H - pb}" stroke="#C6D0C1"/>
+    ${warm ? `<rect x="${pl}" y="${pt}" width="${x(warm) - pl}" height="${H - pt - pb}" fill="#EEDFE8"/>` : ""}
+    <path d="${d}" fill="none" stroke="#7A2E63" stroke-width="2.5"/>
+    <text x="${pl - 6}" y="${y(peak) + 4}" text-anchor="end">3e-4</text>
+    <text x="${pl - 6}" y="${y(0) + 4}" text-anchor="end">0</text>
+    <text x="${pl}" y="${H - 8}">step 0</text>
+    <text x="${W - pr}" y="${H - 8}" text-anchor="end">${total.toLocaleString()}</text>
+    ${warm ? `<text x="${(pl + x(warm)) / 2}" y="${H - pb - 8}" text-anchor="middle">warmup</text>` : ""}`;
+}
+$("#lr-total").addEventListener("input", renderLR);
+$("#lr-warm").addEventListener("input", renderLR);
+renderLR();
+
+/* ---------- sampling ---------- */
+const CANDS = [["mat", 3.2], ["floor", 2.6], ["sofa", 2.3], ["chair", 1.9], ["roof", 1.4], ["keyboard", 1.1], ["piano", 0.2], ["moon", -0.5]];
+let samplingKept = [];
+function renderSampling() {
+  const T = +$("#s-temp").value, k = +$("#s-k").value, p = +$("#s-p").value;
+  $("#s-temp-out").value = T.toFixed(2); $("#s-k-out").value = k; $("#s-p-out").value = p.toFixed(2);
+  const plain = softmax(CANDS.map(c => c[1]));
+  const scaled = softmax(CANDS.map(c => c[1] / T));
+  const order = CANDS.map((c, i) => i).sort((a, b) => scaled[b] - scaled[a]);
+  const keep = new Set();
+  let cum = 0;
+  for (const i of order.slice(0, k)) { keep.add(i); cum += scaled[i]; if (cum >= p) break; }
+  const z = [...keep].reduce((s, i) => s + scaled[i], 0);
+  samplingKept = CANDS.map((c, i) => keep.has(i) ? scaled[i] / z : 0);
+  $("#s-bars").replaceChildren(...CANDS.map((c, i) => h("div", { className: "bar" },
+    h("span", {}, c[0]),
+    h("span", { className: "track" },
+      h("span", { className: "ghost", style: `width:${plain[i] * 100}%` }),
+      h("span", { className: "fill", style: `width:${samplingKept[i] * 100}%` })),
+    h("span", { className: "val" }, (samplingKept[i] * 100).toFixed(1) + "%"))));
+}
+["s-temp", "s-k", "s-p"].forEach(id => $("#" + id).addEventListener("input", renderSampling));
+$("#s-go").addEventListener("click", () => {
+  let r = Math.random(), pick = CANDS.findIndex((c, i) => samplingKept[i] > 0);
+  for (let i = 0; i < CANDS.length; i++) {
+    if (!samplingKept[i]) continue;
+    pick = i;
+    r -= samplingKept[i];
+    if (r <= 0) break;
+  }
+  $("#s-pick").textContent = CANDS[pick][0];
+});
+renderSampling();
+
+/* ---------- chat template ---------- */
+const CHAT = [
+  ["<|system|>", "special", false], ["You are a helpful assistant.", "text", false], ["<|end|>", "special", false],
+  ["<|user|>", "special", false], ["What is a token?", "text", false], ["<|end|>", "special", false],
+  ["<|assistant|>", "special", false], ["A token is a small piece of text, often part of a word, that the model reads as one unit.", "text", true], ["<|end|>", "special", true]
+];
+function renderChat() {
+  const onlyLoss = $("#c-mask").checked;
+  const kids = [];
+  for (const [text, kind, trained] of CHAT) {
+    const pieces = kind === "special" ? [text] : text.match(/\w+|[^\s\w]/g);
+    for (const piece of pieces) {
+      const c = chip(piece, null, kind === "special" ? "special" : "");
+      if (onlyLoss && !trained) c.classList.add("dim");
+      kids.push(c);
+    }
+  }
+  $("#c-chips").replaceChildren(...kids);
+}
+$("#c-mask").addEventListener("change", renderChat);
+renderChat();
+
+/* ---------- rail highlight ---------- */
+const links = new Map($$(".rail a[href^='#']").map(a => [a.getAttribute("href").slice(1), a]));
+const io = new IntersectionObserver(entries => {
+  for (const e of entries) if (e.isIntersecting) {
+    links.forEach(a => a.removeAttribute("aria-current"));
+    links.get(e.target.id)?.setAttribute("aria-current", "true");
+  }
+}, { rootMargin: "-35% 0px -60% 0px" });
+$$("main section[id]").forEach(s => io.observe(s));
+</script>
+</body>
+</html>

@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Building a text classifier, from IMDB reviews to any labels</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,500..800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap" rel="stylesheet">
+<style>
+:root {
+  --paper: #E9EDE4;
+  --panel: #F7F9F4;
+  --ink: #1E2A24;
+  --muted: #56665D;
+  --rule: #C6D0C1;
+  --accent: #20606B;
+  --accent-soft: #D6E7E6;
+  --pos: #2F7D4F;
+  --neg: #B23A48;
+  --display: "Archivo", "Arial Narrow", system-ui, sans-serif;
+  --body: "Source Serif 4", Georgia, serif;
+  --mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+code, pre, .chip, input, textarea { font-variant-ligatures: none; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 400 1.125rem/1.65 var(--body);
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent); text-underline-offset: 0.18em; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+
+.shell { display: grid; grid-template-columns: 15rem minmax(0, 1fr); max-width: 76rem; margin: 0 auto; padding: 0 1.5rem; gap: 3rem; }
+.rail { position: sticky; top: 0; align-self: start; height: 100vh; padding: 2.5rem 0; overflow-y: auto; }
+.rail-title { font: 700 1rem/1.2 var(--display); font-stretch: 115%; margin: 0 0 1.25rem; }
+.rail ol { list-style: none; margin: 0; padding: 0; counter-reset: stage; }
+.rail li { counter-increment: stage; }
+.rail ol a {
+  display: grid; grid-template-columns: 1.75rem 1fr; padding: 0.4rem 0.5rem; margin-left: -0.5rem;
+  color: var(--muted); text-decoration: none; font: 500 0.95rem/1.3 var(--display); border-radius: 4px;
+}
+.rail ol a::before { content: counter(stage); font-variant-numeric: tabular-nums; color: var(--rule); font-weight: 700; }
+.rail ol a:hover { color: var(--ink); }
+.rail ol a[aria-current="true"] { color: var(--ink); background: var(--accent-soft); }
+.rail ol a[aria-current="true"]::before { color: var(--accent); }
+.rail .other { margin-top: 2rem; font: 500 0.9rem/1.4 var(--display); }
+main { padding: 3rem 0 6rem; min-width: 0; }
+.prose { max-width: 40rem; }
+section { padding-top: 4.5rem; }
+
+h1 {
+  font: 800 clamp(2.5rem, 6.2vw, 4.6rem)/0.98 var(--display); font-stretch: 118%;
+  letter-spacing: -0.02em; margin: 0 0 1.25rem; max-width: 15ch;
+}
+.lede { font-size: 1.3rem; line-height: 1.55; color: var(--muted); max-width: 36rem; margin: 0 0 2rem; }
+h2 {
+  font: 750 clamp(1.7rem, 3.2vw, 2.4rem)/1.08 var(--display); font-stretch: 112%;
+  letter-spacing: -0.01em; margin: 0 0 1rem;
+  display: grid; grid-template-columns: 3.25rem 1fr; align-items: baseline;
+}
+h2 .n { color: var(--accent); font-stretch: 100%; }
+h3 { font: 700 1.15rem/1.3 var(--display); font-stretch: 108%; margin: 2rem 0 0.5rem; }
+p { margin: 0 0 1rem; }
+.note { color: var(--muted); font-size: 1rem; }
+code { font: 0.86em var(--mono); background: rgba(30, 42, 36, 0.07); padding: 0.08em 0.3em; border-radius: 3px; }
+pre {
+  font: 0.84rem/1.55 var(--mono); background: var(--ink); color: #E3EADF; padding: 1.1rem 1.25rem;
+  border-radius: 6px; overflow-x: auto; margin: 1rem 0 1.5rem;
+}
+pre code { background: none; padding: 0; font-size: inherit; }
+pre .c { color: #94A89B; }
+pre .k { color: #9FD3D3; }
+
+.bench {
+  background: var(--panel); border: 1.5px solid var(--rule); border-left: 5px solid var(--accent);
+  border-radius: 6px; padding: 1.4rem 1.5rem 1.5rem; margin: 1.5rem 0 2rem;
+}
+.bench-title { font: 700 1rem/1.3 var(--display); font-stretch: 108%; margin: 0 0 0.9rem; display: block; }
+.controls { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; align-items: center; margin-bottom: 1rem; font: 500 0.95rem/1.3 var(--display); }
+.controls label { display: inline-flex; gap: 0.5rem; align-items: center; }
+input[type="text"], textarea {
+  font: 1rem/1.5 var(--mono); color: var(--ink); background: #fff; border: 1.5px solid var(--rule);
+  border-radius: 4px; padding: 0.55rem 0.7rem; width: 100%; resize: vertical;
+}
+input[type="range"] { accent-color: var(--accent); width: 9rem; }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width: 1.05rem; height: 1.05rem; }
+button {
+  font: 600 0.95rem/1 var(--display); color: var(--panel); background: var(--ink); border: 0;
+  border-radius: 4px; padding: 0.6rem 0.95rem; cursor: pointer;
+}
+button.quiet { background: transparent; color: var(--ink); border: 1.5px solid var(--rule); }
+button[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
+output, .readout { font: 600 0.95rem/1.3 var(--display); font-variant-numeric: tabular-nums; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1.5px solid var(--rule); border-radius: 5px; overflow: hidden; }
+.seg button { border-radius: 0; background: transparent; color: var(--ink); }
+.seg button + button { border-left: 1.5px solid var(--rule); }
+.seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: flex-end; min-height: 2.2rem; }
+.chip {
+  display: inline-flex; flex-direction: column; align-items: center; font: 0.95rem/1.2 var(--mono);
+  padding: 0.25rem 0.45rem 0.15rem; border-radius: 4px; white-space: pre; color: var(--ink); background: #E4E9E0;
+}
+.chip small { font-size: 0.66rem; color: rgba(30, 42, 36, 0.62); font-variant-numeric: tabular-nums; }
+.chip.unk { background: repeating-linear-gradient(45deg, #fff, #fff 4px, #E5E9E2 4px, #E5E9E2 8px); border: 1px dashed var(--muted); }
+.chip.pad { background: transparent; border: 1px dashed var(--rule); color: var(--muted); }
+.chip.cut { opacity: 0.3; text-decoration: line-through; }
+.chip.special { background: var(--ink); color: var(--panel); }
+.chip.special small { color: rgba(247, 249, 244, 0.7); }
+
+.bars { display: grid; gap: 0.3rem; }
+.bar { display: grid; grid-template-columns: 7.5rem 1fr 3.6rem; gap: 0.6rem; align-items: center; font: 0.9rem/1.2 var(--mono); }
+.bar .track { height: 1.1rem; background: rgba(30, 42, 36, 0.06); border-radius: 3px; position: relative; overflow: hidden; }
+.bar .fill { position: absolute; inset: 0 auto 0 0; background: var(--accent); border-radius: 3px; transition: width 0.2s; }
+.bar .val { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+
+/* hero meter */
+.hero-bench { border-left-width: 1.5px; padding: 1.5rem; }
+.review { font: 1.15rem/1.9 var(--mono); }
+.verdict { display: grid; grid-template-columns: auto 1fr; gap: 0.5rem 1.5rem; align-items: center; margin-top: 1.25rem; }
+.verdict .big { grid-row: span 2; }
+.meter { position: relative; height: 0.9rem; border-radius: 0.45rem; background: linear-gradient(90deg, var(--neg), #E9E3D4 50%, var(--pos)); }
+.meter .pin { position: absolute; top: -0.35rem; width: 4px; height: 1.6rem; background: var(--ink); border-radius: 2px; transform: translateX(-2px); transition: left 0.25s; }
+.meter-labels { display: flex; justify-content: space-between; font: 500 0.85rem/1 var(--display); color: var(--muted); }
+.big { font: 800 2.4rem/1 var(--display); font-stretch: 115%; font-variant-numeric: tabular-nums; }
+
+table { border-collapse: collapse; width: 100%; font-size: 1rem; margin: 1rem 0 1.5rem; }
+th, td { text-align: left; padding: 0.55rem 0.75rem 0.55rem 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+th { font: 700 0.95rem/1.3 var(--display); }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.have { color: var(--pos); font-weight: 600; }
+.need { color: var(--neg); font-weight: 600; }
+
+.pipeline { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin: 0.25rem 0 1rem; }
+.node { font: 600 0.9rem/1.2 var(--display); padding: 0.45rem 0.7rem; border: 1.5px solid var(--ink); border-radius: 4px; background: #fff; }
+.node.new { border-style: dashed; border-color: var(--accent); color: var(--accent); }
+.pipeline .to { color: var(--muted); font-family: var(--display); }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 1rem; margin-top: 0.5rem; }
+.facts dt { font: 600 0.85rem/1.3 var(--display); color: var(--muted); }
+.facts dd { margin: 0.15rem 0 0; font: 600 1.05rem/1.35 var(--display); }
+
+.vecs { display: grid; gap: 2px; font: 0.85rem/1 var(--mono); align-items: center; }
+.vecs .cell { height: 1.5rem; border-radius: 2px; display: flex; align-items: center; justify-content: center; font-size: 0.7rem; color: rgba(30, 42, 36, 0.75); }
+
+.confusion { display: grid; grid-template-columns: 8rem repeat(2, minmax(6rem, 9rem)); gap: 3px; font: 500 0.95rem/1.2 var(--display); }
+.confusion .cell { padding: 0.8rem 0.6rem; border-radius: 4px; text-align: center; font-variant-numeric: tabular-nums; }
+.confusion .cell strong { display: block; font-size: 1.6rem; }
+.confusion .hd { color: var(--muted); padding: 0.4rem; align-self: end; }
+.dots { position: relative; height: 3.4rem; margin: 1rem 0 0.5rem; border-bottom: 1.5px solid var(--rule); }
+.dots .d { position: absolute; width: 0.8rem; height: 0.8rem; border-radius: 50%; transform: translate(-50%, 0); }
+.dots .th { position: absolute; top: -0.25rem; bottom: -0.4rem; width: 2px; background: var(--ink); }
+.split { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1.5rem; align-items: start; }
+
+svg text { font: 12px var(--display); fill: var(--muted); }
+
+@media (max-width: 900px) {
+  .shell { grid-template-columns: 1fr; gap: 0; }
+  .rail { display: none; }
+  h2 { grid-template-columns: 2.5rem 1fr; }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <nav class="rail" aria-label="Stages">
+    <p class="rail-title">Text classifier</p>
+    <ol>
+      <li><a href="#data">Data and labels</a></li>
+      <li><a href="#clean">Clean and split</a></li>
+      <li><a href="#vocab">Vocabulary and length</a></li>
+      <li><a href="#model">Pick a model</a></li>
+      <li><a href="#pool">Pool to one vector</a></li>
+      <li><a href="#head">Head and loss</a></li>
+      <li><a href="#eval">Train and evaluate</a></li>
+      <li><a href="#reuse">Reuse for any task</a></li>
+      <li><a href="#tutor">In tutor</a></li>
+    </ol>
+    <p class="other"><a href="build-a-small-llm.html">The small LLM guide</a></p>
+  </nav>
+
+  <main>
+    <header>
+      <h1>Building a text classifier, from IMDB reviews to any labels</h1>
+      <p class="lede">A classifier reads a piece of text and gives one label: positive or negative, spam or not, which team a ticket belongs to. The recipe is the same each time. Only the data, the label list and a few sizes change.</p>
+
+      <div class="bench hero-bench">
+        <label class="bench-title" for="r-input">Write or pick a movie review</label>
+        <div class="controls">
+          <button class="quiet" data-ex="0">Loved it</button>
+          <button class="quiet" data-ex="1">Hated it</button>
+          <button class="quiet" data-ex="2">Mixed</button>
+          <button class="quiet" data-ex="3">Tricky negation</button>
+        </div>
+        <textarea id="r-input" rows="3" spellcheck="false"></textarea>
+        <div class="controls" style="margin-top:0.9rem">
+          <label><input type="checkbox" id="r-bigrams"> Also read word pairs (bigrams)</label>
+        </div>
+        <div class="review" id="r-chips" aria-live="polite"></div>
+        <div class="verdict">
+          <p class="big" id="r-verdict" aria-live="polite"></p>
+          <div class="meter" aria-hidden="true"><span class="pin" id="r-pin"></span></div>
+          <div class="meter-labels"><span>Negative</span><span id="r-score"></span><span>Positive</span></div>
+        </div>
+        <p class="note" style="margin:1.25rem 0 0">Each word adds or subtracts from a score, then a sigmoid turns the total into a probability. That is logistic regression on a bag of words. The weights here are set by hand to stand in for learned ones. Try "not good" with and without word pairs.</p>
+      </div>
+    </header>
+
+    <section id="data">
+      <h2><span class="n">1</span>Collect text with labels</h2>
+      <div class="prose">
+        <p>IMDB has 50,000 movie reviews, split evenly into 25,000 for training and 25,000 for testing, each labelled positive or negative. Classes are balanced, so a coin flip scores 50%.</p>
+        <p>Every text classifier starts from the same shape of data: a <strong>text column</strong> and a <strong>label column</strong>. Keep that shape and the rest of the pipeline doesn't care what the text is about.</p>
+      </div>
+      <table>
+        <thead><tr><th>Task</th><th>Text</th><th>Labels</th><th class="num">Classes</th></tr></thead>
+        <tbody>
+          <tr><td>IMDB sentiment</td><td>Movie review</td><td>negative, positive</td><td class="num">2</td></tr>
+          <tr><td>Spam filter</td><td>Email or SMS</td><td>ham, spam</td><td class="num">2</td></tr>
+          <tr><td>AG News</td><td>Headline and summary</td><td>World, Sports, Business, Sci/Tech</td><td class="num">4</td></tr>
+          <tr><td>Support triage</td><td>Ticket body</td><td>billing, bug, account, feature request, other</td><td class="num">5</td></tr>
+          <tr><td>Content tags</td><td>Article</td><td>Any subset of a tag list</td><td class="num">many, multi-label</td></tr>
+        </tbody>
+      </table>
+      <div class="prose">
+        <p><strong>What you need:</strong> labelled rows, a held-out test split you never train on, and ideally a validation split for tuning. Check the label counts. If one class dominates, accuracy alone will mislead you (more in step 7).</p>
+      </div>
+    </section>
+
+    <section id="clean">
+      <h2><span class="n">2</span>Clean the text and split it into tokens</h2>
+      <div class="prose">
+        <p>Raw reviews are messy. IMDB reviews contain literal <code>&lt;br /&gt;</code> tags, mixed case and punctuation glued to words. Normalise them the same way in training and at prediction time. Bundle the steps into one function so they can't drift apart.</p>
+        <p>Be careful with stopword lists: most include "not", "no" and "never", which carry the meaning in sentiment.</p>
+      </div>
+      <div class="bench">
+        <label class="bench-title" for="c-input">Raw text</label>
+        <textarea id="c-input" rows="3" spellcheck="false">This movie was NOT good.<br /><br />The acting? Wooden. The plot? Predictable... I'd skip it!</textarea>
+        <div class="controls" style="margin-top:0.9rem">
+          <label><input type="checkbox" id="c-html" checked> Remove HTML tags</label>
+          <label><input type="checkbox" id="c-lower" checked> Lowercase</label>
+          <label><input type="checkbox" id="c-punct" checked> Split off punctuation</label>
+          <label><input type="checkbox" id="c-drop-punct"> Drop punctuation</label>
+          <label><input type="checkbox" id="c-stop"> Remove stopwords</label>
+        </div>
+        <div class="chips" id="c-chips" aria-live="polite"></div>
+        <p class="readout" id="c-stats" style="margin-top:0.9rem"></p>
+      </div>
+      <div class="prose">
+        <p>Word splitting is the simplest tokenizer. If you plan to fine-tune a pretrained model (step 4), use <em>its</em> subword tokenizer instead, since its weights only understand its own token IDs.</p>
+      </div>
+    </section>
+
+    <section id="vocab">
+      <h2><span class="n">3</span>Build a vocabulary and fix the length</h2>
+      <div class="prose">
+        <p>Count every token in the <em>training</em> split, keep the most frequent ones, and number them. Two IDs are reserved: <code>&lt;pad&gt;</code> fills short texts and <code>&lt;unk&gt;</code> stands in for anything outside the vocabulary. IMDB models commonly keep 10,000 to 30,000 words.</p>
+        <p>Batches need equal lengths, so every text is cut or padded to a maximum. IMDB reviews average around 230 words, and 256 to 512 tokens covers most of them. When you cut, the ending of a review often holds the verdict, so keeping the head and tail usually beats keeping only the start.</p>
+      </div>
+      <div class="bench">
+        <p class="bench-title">Your cleaned text from step 2, as model input</p>
+        <div class="controls">
+          <label>Vocabulary size <input id="v-size" type="range" min="4" max="120" step="1" value="40"> <output id="v-size-out"></output></label>
+          <label>Max length <input id="v-len" type="range" min="4" max="24" step="1" value="10"> <output id="v-len-out"></output></label>
+          <div class="seg" role="group" aria-label="Which part to keep">
+            <button data-keep="head" aria-pressed="false">Keep start</button>
+            <button data-keep="tail" aria-pressed="false">Keep end</button>
+            <button data-keep="both" aria-pressed="true">Keep both ends</button>
+          </div>
+        </div>
+        <div class="chips" id="v-chips" aria-live="polite"></div>
+        <p class="note" id="v-note" style="margin:0.9rem 0 0"></p>
+      </div>
+    </section>
+
+    <section id="model">
+      <h2><span class="n">4</span>Pick a model</h2>
+      <div class="prose">
+        <p>There is a ladder of options, and each rung adds a capability. Start at the bottom: it is fast, hard to beat on IMDB, and gives you a baseline that every fancier model has to clear.</p>
+      </div>
+      <div class="bench">
+        <div class="controls">
+          <div class="seg" role="group" aria-label="Model">
+            <button data-model="0" aria-pressed="true">Bag of words</button>
+            <button data-model="1" aria-pressed="false">Averaged embeddings</button>
+            <button data-model="2" aria-pressed="false">Small transformer</button>
+            <button data-model="3" aria-pressed="false">Fine-tuned pretrained</button>
+          </div>
+        </div>
+        <div class="pipeline" id="m-pipe"></div>
+        <p id="m-desc" style="max-width:44rem"></p>
+        <dl class="facts" id="m-facts"></dl>
+        <p class="note" style="margin:1rem 0 0">Dashed boxes are pieces tutor doesn't have yet. Accuracy figures are typical published ranges on the IMDB test set, not results from tutor.</p>
+      </div>
+    </section>
+
+    <section id="pool">
+      <h2><span class="n">5</span>Pool the tokens into one vector</h2>
+      <div class="prose">
+        <p>Embedding and transformer models produce one vector <em>per token</em>, but a label belongs to the whole text. <strong>Pooling</strong> squeezes the sequence into one vector:</p>
+        <ul>
+          <li><strong>Mean pooling</strong> averages the token vectors. It's simple and strong.</li>
+          <li><strong>Max pooling</strong> takes the largest value in each dimension. It's good at "did any word fire this feature".</li>
+          <li><strong><code>[CLS]</code> token</strong>: BERT-style models add a special first token and use its final vector.</li>
+        </ul>
+        <p>Whichever you use, padding has to be ignored. The tokenizer passes a <strong>mask</strong> alongside the IDs, 1 for real tokens and 0 for padding.</p>
+      </div>
+      <div class="bench">
+        <p class="bench-title">Mean pooling over "loved every minute" padded to 6</p>
+        <div class="controls">
+          <label><input type="checkbox" id="p-mask" checked> Ignore padding with the mask</label>
+        </div>
+        <div class="vecs" id="p-grid"></div>
+        <p class="note" id="p-note" style="margin:0.9rem 0 0"></p>
+      </div>
+    </section>
+
+    <section id="head">
+      <h2><span class="n">6</span>Add a head and a loss for your labels</h2>
+      <div class="prose">
+        <p>The <strong>head</strong> is a weights layer from the pooled vector to one score (logit) per label. Its size is the number of labels, which is the main thing that changes between tasks.</p>
+        <ul>
+          <li><strong>One label per text</strong>: softmax over the scores, cross-entropy loss, predict the highest. Two-class tasks can use one score and a sigmoid instead. The two are equivalent.</li>
+          <li><strong>Any number of labels per text</strong> (multi-label): a sigmoid on every score, binary cross-entropy per label, predict every label over 0.5.</li>
+        </ul>
+      </div>
+      <div class="bench">
+        <div class="controls">
+          <button class="quiet" data-labels="negative\npositive">IMDB</button>
+          <button class="quiet" data-labels="ham\nspam">Spam</button>
+          <button class="quiet" data-labels="World\nSports\nBusiness\nSci/Tech">AG News</button>
+          <button class="quiet" data-labels="billing\nbug\naccount\nfeature request\nother">Support</button>
+        </div>
+        <div class="split">
+          <div>
+            <label class="bench-title" for="h-labels">Labels, one per line</label>
+            <textarea id="h-labels" rows="5" spellcheck="false">negative
+positive</textarea>
+            <div class="controls" style="margin-top:0.9rem">
+              <label><input type="checkbox" id="h-multi"> A text can have several labels</label>
+            </div>
+          </div>
+          <div>
+            <p class="bench-title">What the head becomes</p>
+            <table><tbody id="h-spec"></tbody></table>
+          </div>
+        </div>
+        <p class="bench-title">Example output for one text</p>
+        <div class="bars" id="h-bars"></div>
+      </div>
+    </section>
+
+    <section id="eval">
+      <h2><span class="n">7</span>Train, then measure honestly</h2>
+      <div class="prose">
+        <p>Training is the usual loop: batches of padded IDs with masks, forward, cross-entropy, backward, step. Use AdamW, a few epochs, and stop when <em>validation</em> loss stops improving. Text models overfit fast, so dropout on the embeddings or pooled vector helps.</p>
+        <p>Then evaluate on the test split once. Accuracy is fine for balanced IMDB. With uneven classes, look at <strong>precision</strong> (of the texts flagged, how many were right), <strong>recall</strong> (of the real cases, how many were caught) and their balance, <strong>F1</strong>. The decision threshold trades one against the other.</p>
+      </div>
+      <div class="bench">
+        <p class="bench-title">20 validation reviews scored by a model</p>
+        <div class="controls">
+          <label>Call it positive above <input id="e-th" type="range" min="0.05" max="0.95" step="0.05" value="0.5"> <output id="e-th-out"></output></label>
+        </div>
+        <div class="dots" id="e-dots" aria-hidden="true"></div>
+        <p class="note" style="margin:0 0 1rem">Green dots are really positive, red ones really negative, placed by the model's probability.</p>
+        <div class="split">
+          <div class="confusion" id="e-matrix"></div>
+          <table><tbody id="e-stats"></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <section id="reuse">
+      <h2><span class="n">8</span>Make it reusable for any text task</h2>
+      <div class="prose">
+        <p>Everything task-specific fits in a small description. The model code reads the description and never mentions IMDB:</p>
+      </div>
+      <table>
+        <thead><tr><th>Setting</th><th>IMDB</th><th>AG News</th><th>Comes from</th></tr></thead>
+        <tbody>
+          <tr><td>Text column</td><td><code>review</code></td><td><code>text</code></td><td>The data</td></tr>
+          <tr><td>Label column and labels</td><td><code>sentiment</code>: 2</td><td><code>label</code>: 4</td><td>Learned from the training rows</td></tr>
+          <tr><td>Tokenizer and vocabulary</td><td>Words, top 20,000</td><td>Words, top 30,000</td><td>Fitted on the training rows</td></tr>
+          <tr><td>Max length</td><td>256</td><td>64</td><td>Look at the length distribution</td></tr>
+          <tr><td>Embedding width, hidden size</td><td>64, 64</td><td>64, 64</td><td>Tuning</td></tr>
+          <tr><td>Single or multi-label</td><td>Single</td><td>Single</td><td>The task</td></tr>
+        </tbody>
+      </table>
+      <div class="prose">
+        <p>Those settings fit naturally into a design function shaped like the data sets in <code>iris-graphs</code>. This is a proposed API; <code>TextInput</code>, <code>Embedding</code> and <code>MeanPool</code> don't exist yet:</p>
+      </div>
+<pre><code><span class="c">/// Everything that changes between text classification tasks.</span>
+<span class="k">pub</span>(crate) <span class="k">struct</span> TextTask {
+    text_column: String,
+    label_column: String,
+    labels: Vec&lt;String&gt;,
+    tokenizer: Tokenizer,
+    max_len: usize
+}
+
+<span class="c">/// Builds an untrained classifier: averaged word vectors through one hidden layer.</span>
+<span class="k">pub</span>(crate) <span class="k">fn</span> design_model(task: &amp;TextTask) -> anyhow::Result&lt;DesignGraph&gt; {
+    <span class="k">let mut</span> graph = DesignGraph::default();
+
+    <span class="c">// token IDs and a padding mask from the text column</span>
+    <span class="k">let</span> text = graph.add(TextInput::new(task.text_column.clone(), task.tokenizer.clone(), task.max_len))?;
+    <span class="k">let</span> embed = graph.add(Embedding::new(task.tokenizer.vocab_size(), 64, (text, TextInput::ids())))?;
+    <span class="k">let</span> pool = graph.add(MeanPool::new((embed, Embedding::output()), (text, TextInput::mask())))?;
+
+    <span class="c">// one hidden layer, then one score per label</span>
+    <span class="k">let</span> hidden = graph.add(Weights::new(64, 1e-4, (pool, MeanPool::output())))?;
+    <span class="k">let</span> relu = graph.add(ZeroNegative::new((hidden, Weights::output())))?;
+    <span class="k">let</span> scores = graph.add(Weights::new(task.labels.len(), 1e-4, (relu, ZeroNegative::output())))?;
+    graph.add(Output::new(task.label_column.clone(), DataType::Enum, (scores, Weights::output())))?;
+
+    Ok(graph)
+}</code></pre>
+      <div class="prose">
+        <p>To move up the ladder, swap the middle of the graph: a stack of encoder blocks between <code>Embedding</code> and <code>MeanPool</code>, or a pretrained body in place of both. The input, pooling and head stay put.</p>
+      </div>
+    </section>
+
+    <section id="tutor">
+      <h2><span class="n">9</span>What tutor has, and what it needs</h2>
+      <table>
+        <thead><tr><th>Piece</th><th>Status</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td>Enum output with softmax</td><td class="have">Have</td><td><code>Output</code> with <code>DataType::Enum</code> already learns the label list from the data and picks the highest score.</td></tr>
+          <tr><td>Weights, ReLU</td><td class="have">Have</td><td>The hidden layer and the head.</td></tr>
+          <tr><td>Splitter</td><td class="have">Have</td><td>Several heads at once, for example sentiment and topic from one body.</td></tr>
+          <tr><td>Text data type and tokenizer</td><td class="need">Need</td><td>A converter that cleans text, maps words to IDs from a fitted vocabulary, pads and truncates, and outputs a mask.</td></tr>
+          <tr><td>Embedding</td><td class="need">Need</td><td>A lookup table whose gradients only touch the rows used in the batch.</td></tr>
+          <tr><td>Masked mean pool</td><td class="need">Need</td><td>Takes the token vectors and the mask, gives one vector.</td></tr>
+          <tr><td>Cross-entropy loss</td><td class="need">Need</td><td>The current loss is half squared error on the softmax output. Cross-entropy gives stronger gradients when the model is confidently wrong.</td></tr>
+          <tr><td>Bag-of-words input</td><td class="need">Need</td><td>The quickest win: a converter that outputs word counts or TF-IDF over the vocabulary feeds straight into the existing <code>Weights</code> and <code>Output</code>.</td></tr>
+          <tr><td>Dropout, AdamW</td><td class="need">Need</td><td>Optional at first, but they make the bigger rungs train reliably.</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+</div>
+
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const h = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "style") e.style.cssText = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k in e) e[k] = v;
+    else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+};
+function mulberry32(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function hashStr(s) { let x = 2166136261; for (const c of s) { x ^= c.codePointAt(0); x = Math.imul(x, 16777619); } return x >>> 0; }
+function gauss(rng) { const u = Math.max(rng(), 1e-9), v = rng(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+const sigmoid = x => 1 / (1 + Math.exp(-x));
+function softmax(xs) { const m = Math.max(...xs); const e = xs.map(x => Math.exp(x - m)); const s = e.reduce((a, b) => a + b, 0); return e.map(v => v / s); }
+const PALETTE = ["#F2C5A0", "#BFD8B8", "#C9C3E6", "#F4E19C", "#A9D3DE", "#E8B4C8", "#D9D1C3", "#B9C9E8"];
+const tokColor = t => PALETTE[hashStr(t) % PALETTE.length];
+function chip(text, sub, cls = "", color) {
+  const c = h("span", { className: "chip " + cls }, text, sub != null ? h("small", {}, String(sub)) : null);
+  if (color) c.style.background = color;
+  return c;
+}
+const mix = (rgb, a) => `rgba(${rgb},${Math.max(0, Math.min(1, a)).toFixed(3)})`;
+const POS = "47,125,79", NEG = "178,58,72";
+function diverge(v, scale = 1.2) {
+  const t = Math.max(-1, Math.min(1, v / scale));
+  return t >= 0 ? mix("194,112,61", t) : mix("61,110,140", -t);
+}
+
+/* ---------- cleaning, shared by the hero and steps 2 and 3 ---------- */
+const STOPWORDS = new Set("a an the and or but of to in on at for with is was were be been it this that these those i i'd me my we you he she they them his her its as by from so than too very just not no never".split(" "));
+function clean(text, o = { html: true, lower: true, punct: true, dropPunct: true, stop: false }) {
+  if (o.html) text = text.replace(/<[^>]*>/g, " ");
+  if (o.lower) text = text.toLowerCase();
+  let toks = o.punct ? (text.match(/[A-Za-z0-9']+|[^\sA-Za-z0-9']/g) || []) : text.split(/\s+/).filter(Boolean);
+  if (o.dropPunct) toks = toks.filter(t => /[A-Za-z0-9]/.test(t));
+  if (o.stop) toks = toks.filter(t => !STOPWORDS.has(t.toLowerCase()));
+  return toks;
+}
+
+/* ---------- hero: bag-of-words logistic regression ---------- */
+const UNI = {
+  loved: 1.6, love: 1.3, great: 1.3, excellent: 1.9, wonderful: 1.7, best: 1.1, brilliant: 1.8, enjoyed: 1.3, fun: 0.9,
+  beautiful: 1.1, masterpiece: 2.2, perfect: 1.5, funny: 0.8, recommend: 1.2, superb: 1.9, moving: 0.9, good: 0.9,
+  touching: 1.0, gripping: 1.2, favorite: 1.2, amazing: 1.6, worth: 0.7, solid: 0.6, charming: 1.1, highly: 0.6,
+  worst: -2.3, awful: -2.0, terrible: -1.9, boring: -1.7, bad: -1.4, waste: -2.1, poor: -1.3, stupid: -1.5,
+  horrible: -1.9, dull: -1.4, mess: -1.3, disappointing: -1.6, disappointed: -1.5, worse: -1.4, unfortunately: -0.9,
+  ridiculous: -1.3, annoying: -1.2, mediocre: -1.2, fails: -1.2, avoid: -1.5, pointless: -1.6, lame: -1.4,
+  wooden: -1.1, predictable: -0.9, drags: -0.8, skip: -1.0, asleep: -1.2, not: -0.4, nothing: -0.6, no: -0.3, though: -0.1
+};
+const BI = {
+  "not good": -1.6, "not bad": 0.9, "not great": -1.2, "not worth": -1.7, "must see": 1.4, "well worth": 1.5,
+  "no plot": -1.3, "fell asleep": -1.8, "not funny": -1.5, "highly recommend": 2.0, "not recommend": -1.6,
+  "at all": 0, "not boring": 0.8, "waste of": -0.6
+};
+const BIAS = -0.1;
+const EXAMPLES = [
+  "I loved this film. The acting was brilliant and the ending was genuinely moving. A must see.",
+  "What a waste of two hours. The plot was dull, the jokes were lame and I fell asleep halfway through.",
+  "Not bad at all, though not great either. The middle drags, but the last act is well worth the wait.",
+  "This was not good.<br /><br />I wanted to like it, but the script is a mess and the cast looks bored. Avoid."
+];
+function scoreReview(text, bigrams) {
+  const toks = clean(text);
+  const feats = [];
+  for (let i = 0; i < toks.length; i++) {
+    const pair = toks[i] + " " + toks[i + 1];
+    if (bigrams && i < toks.length - 1 && pair in BI) { feats.push([pair, BI[pair]]); i++; }
+    else feats.push([toks[i], UNI[toks[i]] || 0]);
+  }
+  const total = BIAS + feats.reduce((s, f) => s + f[1], 0);
+  return { feats, total, p: sigmoid(total) };
+}
+function renderHero() {
+  const { feats, total, p } = scoreReview($("#r-input").value, $("#r-bigrams").checked);
+  $("#r-chips").replaceChildren(...feats.map(([t, w]) => {
+    const c = chip(t, w ? (w > 0 ? "+" : "") + w.toFixed(1) : "·", "", w > 0 ? mix(POS, 0.15 + w / 2.6) : w < 0 ? mix(NEG, 0.15 - w / 2.6) : "#E4E9E0");
+    c.style.margin = "0 0.15rem 0.3rem 0";
+    if (Math.abs(w) > 1.2) c.style.color = "#fff";
+    return c;
+  }));
+  $("#r-pin").style.left = (p * 100) + "%";
+  $("#r-verdict").textContent = (p >= 0.5 ? "Positive " : "Negative ") + Math.round((p >= 0.5 ? p : 1 - p) * 100) + "%";
+  $("#r-verdict").style.color = p >= 0.5 ? "var(--pos)" : "var(--neg)";
+  $("#r-score").textContent = `score ${total.toFixed(2)} → sigmoid → ${(p * 100).toFixed(1)}% positive`;
+}
+$$("[data-ex]").forEach(b => b.addEventListener("click", () => { $("#r-input").value = EXAMPLES[+b.dataset.ex]; renderHero(); }));
+$("#r-input").addEventListener("input", renderHero);
+$("#r-bigrams").addEventListener("change", renderHero);
+$("#r-input").value = EXAMPLES[3];
+renderHero();
+
+/* ---------- step 2: cleaning ---------- */
+const cleanOpts = () => ({ html: $("#c-html").checked, lower: $("#c-lower").checked, punct: $("#c-punct").checked, dropPunct: $("#c-drop-punct").checked, stop: $("#c-stop").checked });
+function renderClean() {
+  const toks = clean($("#c-input").value, cleanOpts());
+  $("#c-chips").replaceChildren(...toks.map(t => chip(t, null, "", tokColor(t.toLowerCase()))));
+  const lost = $("#c-stop").checked && /\bnot\b/i.test($("#c-input").value) ? ' "not" was removed with the stopwords, and the review now reads as praise.' : "";
+  $("#c-stats").textContent = `${toks.length} tokens.` + lost;
+  renderVocab();
+}
+["c-input", "c-html", "c-lower", "c-punct", "c-drop-punct", "c-stop"].forEach(id => $("#" + id).addEventListener("input", renderClean));
+
+/* ---------- step 3: vocabulary and length ---------- */
+const TRAIN = [
+  "the movie was good and the acting was great", "a great film with a good story", "the plot was not good and the ending was bad",
+  "i loved the acting but the movie was too long", "the worst movie i have seen this year", "a boring film with no plot and wooden acting",
+  "the story was moving and the cast was great", "i would not watch it again the plot was predictable", "it was a fun movie and i loved it",
+  "the acting was bad the story was bad and it was boring", "a good film but the ending was not great", "this movie is a waste of time",
+  "the cast was good but the script was a mess", "one of the best films of the year", "the jokes were not funny and i fell asleep",
+  "i would skip it", "the ending was a surprise and the acting was solid", "great cast great story great film"
+].join(" ").split(" ");
+const counts = new Map();
+for (const w of TRAIN) counts.set(w, (counts.get(w) || 0) + 1);
+const RANKED = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(e => e[0]);
+$("#v-size").max = RANKED.length + 2;
+let keep = "both";
+function renderVocab() {
+  const size = +$("#v-size").value, len = +$("#v-len").value;
+  $("#v-size-out").value = size; $("#v-len-out").value = len;
+  const vocab = new Map(RANKED.slice(0, Math.max(0, size - 2)).map((w, i) => [w, i + 2]));
+  const toks = clean($("#c-input").value, cleanOpts()).map(t => t.toLowerCase());
+  const n = toks.length;
+  const kept = new Set();
+  if (n <= len) toks.forEach((_, i) => kept.add(i));
+  else if (keep === "head") for (let i = 0; i < len; i++) kept.add(i);
+  else if (keep === "tail") for (let i = n - len; i < n; i++) kept.add(i);
+  else { const a = Math.ceil(len / 2); for (let i = 0; i < a; i++) kept.add(i); for (let i = n - (len - a); i < n; i++) kept.add(i); }
+  const kids = toks.map((t, i) => {
+    if (!kept.has(i)) return chip(t, "cut", "cut", tokColor(t));
+    const id = vocab.get(t);
+    return id == null ? chip(t, "1 <unk>", "unk") : chip(t, id, "", tokColor(t));
+  });
+  for (let i = n; i < len; i++) kids.push(chip("<pad>", 0, "pad"));
+  $("#v-chips").replaceChildren(...kids);
+  const unk = toks.filter((t, i) => kept.has(i) && !vocab.has(t)).length;
+  $("#v-note").textContent = `The vocabulary was fitted on 18 short training reviews, ranked by frequency. IDs 0 and 1 are <pad> and <unk>. ${unk} kept token${unk === 1 ? " is" : "s are"} unknown, ${Math.max(0, n - len)} cut, ${Math.max(0, len - n)} padding.`;
+}
+$$("[data-keep]").forEach(b => b.addEventListener("click", () => {
+  keep = b.dataset.keep;
+  $$("[data-keep]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+  renderVocab();
+}));
+$("#v-size").addEventListener("input", renderVocab);
+$("#v-len").addEventListener("input", renderVocab);
+renderClean();
+
+/* ---------- step 4: model ladder ---------- */
+const MODELS = [
+  {
+    pipe: [["Bag-of-words counts or TF-IDF", true], ["Weights → labels", false], ["Softmax output", false]],
+    desc: "Count each vocabulary word (and optionally each word pair) in the text, scale rare words up with TF-IDF, and learn one weight per word per label. Word order is ignored apart from the pairs. This is exactly the hero demo, with learned weights.",
+    facts: [["Typical IMDB accuracy", "88–90%"], ["Parameters", "vocab × labels"], ["Training time", "Seconds"], ["Weak at", "Negation, sarcasm, rare phrasing"]]
+  },
+  {
+    pipe: [["Text → IDs + mask", true], ["Embedding", true], ["Masked mean pool", true], ["Weights", false], ["ReLU", false], ["Weights → labels", false], ["Softmax output", false]],
+    desc: "Learn a vector for every word, average the vectors of a text, and classify the average with a small network. Similar words get similar vectors, so it generalises to words that are rare in the labelled data. Order is still mostly ignored.",
+    facts: [["Typical IMDB accuracy", "86–89%"], ["Parameters", "vocab × d + small MLP"], ["Training time", "Minutes"], ["Weak at", "Word order"]]
+  },
+  {
+    pipe: [["Text → IDs + mask", true], ["Embedding + positions", true], ["Encoder blocks × N", true], ["Pool", true], ["Weights → labels", false], ["Softmax output", false]],
+    desc: "The same blocks as the LLM guide, but attention isn't masked causally: every token sees the whole review. Order and context now matter, so 'not good' can be learned. Trained from scratch on 25,000 reviews, it rarely beats the simpler rungs, because there isn't enough data to learn language as well as sentiment.",
+    facts: [["Typical IMDB accuracy", "85–88% from scratch"], ["Parameters", "1–10M"], ["Training time", "Tens of minutes to hours"], ["Needs", "Attention, LayerNorm, AdamW"]]
+  },
+  {
+    pipe: [["Pretrained tokenizer", true], ["Pretrained encoder (e.g. DistilBERT)", true], ["[CLS] or mean pool", true], ["Weights → labels", false], ["Softmax output", false]],
+    desc: "Start from a model already trained on a large amount of general text, add a fresh head, and train everything for 2 or 3 epochs with a small learning rate (around 2e-5). The body already understands language, so the labels only have to teach the task.",
+    facts: [["Typical IMDB accuracy", "92–95%"], ["Parameters", "66M (DistilBERT) to 110M+"], ["Training time", "About an hour on a GPU"], ["Needs", "Loading external weights"]]
+  }
+];
+function renderModel(i) {
+  const m = MODELS[i];
+  const kids = [];
+  m.pipe.forEach(([name, isNew], j) => {
+    if (j) kids.push(h("span", { className: "to", "aria-hidden": "true" }, "›"));
+    kids.push(h("span", { className: "node" + (isNew ? " new" : "") }, name));
+  });
+  $("#m-pipe").replaceChildren(...kids);
+  $("#m-desc").textContent = m.desc;
+  $("#m-facts").replaceChildren(...m.facts.flatMap(([k, v]) => [h("div", {}, h("dt", {}, k), h("dd", {}, v))]));
+}
+$$("[data-model]").forEach(b => b.addEventListener("click", () => {
+  $$("[data-model]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+  renderModel(+b.dataset.model);
+}));
+renderModel(0);
+
+/* ---------- step 5: pooling ---------- */
+const PW = ["loved", "every", "minute"], PD = 6, PL = 6;
+const pvec = t => { const r = mulberry32(hashStr("p:" + t)); return Array.from({ length: PD }, () => +(gauss(r) * 0.7).toFixed(2)); };
+const PADVEC = Array.from({ length: PD }, (_, j) => [0.9, -0.6, 0.5, 0.8, -0.7, 0.4][j]);
+function renderPool() {
+  const masked = $("#p-mask").checked;
+  const rows = [...PW.map(w => [w, pvec(w), 1]), ...Array.from({ length: PL - PW.length }, () => ["<pad>", PADVEC, 0])];
+  const used = rows.filter(r => !masked || r[2]);
+  const mean = Array.from({ length: PD }, (_, j) => used.reduce((s, r) => s + r[1][j], 0) / used.length);
+  const trueMean = Array.from({ length: PD }, (_, j) => rows.filter(r => r[2]).reduce((s, r) => s + r[1][j], 0) / PW.length);
+  const grid = $("#p-grid");
+  grid.style.gridTemplateColumns = `7rem 3rem repeat(${PD}, minmax(2.2rem, 1fr))`;
+  const kids = [h("span", {}), h("span", { className: "note", style: "font-family:var(--display);font-size:.8rem" }, "mask")];
+  for (let j = 0; j < PD; j++) kids.push(h("span", { className: "note", style: "text-align:center;font-family:var(--display);font-size:.8rem" }, "dim " + (j + 1)));
+  for (const [t, v, m] of rows) {
+    const off = masked && !m;
+    kids.push(chip(t, null, m ? "" : "pad", m ? tokColor(t) : null));
+    kids.push(h("span", { style: "text-align:center" }, String(m)));
+    v.forEach(x => kids.push(h("span", { className: "cell", style: `background:${diverge(x)};opacity:${off ? 0.25 : 1}` }, x.toFixed(1))));
+  }
+  kids.push(h("strong", { style: "font-family:var(--display);padding-top:.5rem" }, "Pooled"), h("span", {}));
+  mean.forEach(x => kids.push(h("span", { className: "cell", style: `background:${diverge(x)};outline:2px solid var(--ink);outline-offset:-2px;margin-top:.5rem` }, x.toFixed(2))));
+  grid.replaceChildren(...kids);
+  const drift = Math.sqrt(mean.reduce((s, x, j) => s + (x - trueMean[j]) ** 2, 0));
+  $("#p-note").textContent = masked
+    ? "Only the three real words are averaged. The same review gives the same vector however much padding it gets."
+    : `The three padding rows are averaged in too, and the pooled vector drifts by ${drift.toFixed(2)}. A short review would look different depending on the batch's max length.`;
+}
+$("#p-mask").addEventListener("change", renderPool);
+renderPool();
+
+/* ---------- step 6: head ---------- */
+function renderHead() {
+  const labels = $("#h-labels").value.split("\n").map(s => s.trim()).filter(Boolean);
+  const multi = $("#h-multi").checked;
+  const K = labels.length;
+  const binary = K === 2 && !multi;
+  const spec = [
+    ["Head", K ? `Weights 64 → ${K}` : "Add at least one label"],
+    ["Turns scores into", multi ? "A sigmoid per label" : "Softmax over all labels"],
+    ["Loss", multi ? "Binary cross-entropy, summed over labels" : "Cross-entropy"],
+    ["Prediction", multi ? "Every label above 0.5" : "The highest label"],
+    ["Target encoding", multi ? `${K} zeros and ones` : "The label's index"]
+  ];
+  if (binary) spec.push(["Two-label shortcut", "Weights 64 → 1 with a sigmoid works the same"]);
+  if (K === 1 && !multi) spec.push(["Problem", "One label can't be wrong. Add a second, or use multi-label."]);
+  $("#h-spec").replaceChildren(...spec.map(([a, b]) => h("tr", {}, h("th", {}, a), h("td", {}, b))));
+  const r = mulberry32(hashStr(labels.join("|")));
+  const logits = labels.map(() => gauss(r) * 1.4);
+  const probs = multi ? logits.map(sigmoid) : (K ? softmax(logits) : []);
+  const best = probs.indexOf(Math.max(...probs));
+  $("#h-bars").replaceChildren(...labels.map((l, i) => {
+    const chosen = multi ? probs[i] > 0.5 : i === best;
+    return h("div", { className: "bar" },
+      h("span", { style: chosen ? "font-weight:600;color:var(--accent)" : "" }, l),
+      h("span", { className: "track" }, h("span", { className: "fill", style: `width:${probs[i] * 100}%;opacity:${chosen ? 1 : 0.45}` })),
+      h("span", { className: "val" }, (probs[i] * 100).toFixed(0) + "%"));
+  }));
+}
+$$("[data-labels]").forEach(b => b.addEventListener("click", () => { $("#h-labels").value = b.dataset.labels.replace(/\\n/g, "\n"); renderHead(); }));
+$("#h-labels").addEventListener("input", renderHead);
+$("#h-multi").addEventListener("change", renderHead);
+renderHead();
+
+/* ---------- step 7: evaluation ---------- */
+const VAL = [[0.97, 1], [0.91, 1], [0.88, 1], [0.84, 0], [0.79, 1], [0.72, 1], [0.66, 1], [0.61, 0], [0.57, 1], [0.53, 0],
+  [0.47, 1], [0.42, 0], [0.38, 0], [0.33, 1], [0.27, 0], [0.21, 0], [0.16, 0], [0.11, 0], [0.07, 0], [0.03, 0]];
+function renderEval() {
+  const th = +$("#e-th").value;
+  $("#e-th-out").value = th.toFixed(2);
+  let tp = 0, fp = 0, tn = 0, fn = 0;
+  for (const [p, y] of VAL) { const pred = p > th; if (pred && y) tp++; else if (pred) fp++; else if (y) fn++; else tn++; }
+  const dots = $("#e-dots");
+  const placed = {};
+  dots.replaceChildren(h("span", { className: "th", style: `left:${th * 100}%` }), ...VAL.map(([p, y]) => {
+    const slot = Math.round(p * 20);
+    const lvl = placed[slot] = (placed[slot] || 0) + 1;
+    return h("span", { className: "d", style: `left:${p * 100}%;bottom:${0.3 + (lvl - 1) * 1}rem;background:${y ? "var(--pos)" : "var(--neg)"}`, title: `${(p * 100).toFixed(0)}%, really ${y ? "positive" : "negative"}` });
+  }));
+  const cell = (n, good, label) => h("div", { className: "cell", style: `background:${good ? mix(POS, 0.12 + n / 14) : mix(NEG, 0.08 + n / 14)}` }, h("strong", {}, String(n)), label);
+  $("#e-matrix").replaceChildren(
+    h("span", {}), h("span", { className: "hd" }, "Predicted negative"), h("span", { className: "hd" }, "Predicted positive"),
+    h("span", { className: "hd", style: "align-self:center" }, "Really negative"), cell(tn, true, "true negative"), cell(fp, false, "false positive"),
+    h("span", { className: "hd", style: "align-self:center" }, "Really positive"), cell(fn, false, "false negative"), cell(tp, true, "true positive"));
+  const prec = tp + fp ? tp / (tp + fp) : 0, rec = tp + fn ? tp / (tp + fn) : 0;
+  const f1 = prec + rec ? 2 * prec * rec / (prec + rec) : 0;
+  const pct = x => (x * 100).toFixed(0) + "%";
+  $("#e-stats").replaceChildren(...[
+    ["Accuracy", pct((tp + tn) / VAL.length)], ["Precision", pct(prec)], ["Recall", pct(rec)], ["F1", pct(f1)]
+  ].map(([a, b]) => h("tr", {}, h("th", {}, a), h("td", { className: "num" }, b))));
+}
+$("#e-th").addEventListener("input", renderEval);
+renderEval();
+
+/* ---------- rail highlight ---------- */
+const links = new Map($$(".rail a[href^='#']").map(a => [a.getAttribute("href").slice(1), a]));
+const io = new IntersectionObserver(entries => {
+  for (const e of entries) if (e.isIntersecting) {
+    links.forEach(a => a.removeAttribute("aria-current"));
+    links.get(e.target.id)?.setAttribute("aria-current", "true");
+  }
+}, { rootMargin: "-35% 0px -60% 0px" });
+$$("main section[id]").forEach(s => io.observe(s));
+</script>
+</body>
+</html>
