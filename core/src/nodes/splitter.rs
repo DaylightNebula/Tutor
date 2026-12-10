@@ -5,8 +5,10 @@ use serde::{Deserialize, Serialize};
 use uuid::{Uuid, uuid};
 
 use crate::{
-    data::{DataSheet, DataStorage, DataType}, graph::{GraphNodeTypeId, GraphNodeType}, nodes::{
-        AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeConstructor, Parameter, Params,
+    data::{DataSheet, DataStorage, DataType},
+    graph::{GraphNodeTypeId, GraphNodeType},
+    nodes::{
+        AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeConstructor, Parameter,
         input_cell::DATA_TYPES, registry::NodeType
     }
 };
@@ -52,7 +54,7 @@ impl GraphNodeType for SplitterNode {
 
 impl ModelNodeConstructor for SplitterNode {
     /// How many output ports to cut the input into, and the column and data type of each output.
-    fn available_params(params: &Params) -> HashMap<Uuid, Parameter> {
+    fn available_params(params: &HashMap<Uuid, DataStorage>) -> HashMap<Uuid, Parameter> {
         let count = match params.get(&COUNT_PARAM) {
             Some(DataStorage::Integer(count)) => (*count).max(0) as usize,
             _ => 2
@@ -76,13 +78,13 @@ impl ModelNodeConstructor for SplitterNode {
     }
 
     /// One input port, as wide as whatever feeds it.
-    fn inputs(_params: &Params) -> anyhow::Result<HashMap<Uuid, AvailableInput>> {
+    fn inputs(_params: &HashMap<Uuid, DataStorage>) -> anyhow::Result<HashMap<Uuid, AvailableInput>> {
         Ok([(INPUT, AvailableInput::new("Input".to_string(), InputSize::Inherited))].into_iter().collect())
     }
 
     /// `count` output ports sized by their data type.  Enum outputs are 0 here, their option
     /// count is only known from the sample data once the node is created.
-    fn outputs(params: &Params, _prev_layer_sizes: &HashMap<Uuid, usize>) -> anyhow::Result<HashMap<Uuid, AvailableOutput>> {
+    fn outputs(params: &HashMap<Uuid, DataStorage>, _prev_layer_sizes: &HashMap<Uuid, usize>) -> anyhow::Result<HashMap<Uuid, AvailableOutput>> {
         let DataStorage::Integer(count) = params.get(&COUNT_PARAM).context("Missing outputs param")?
             else { anyhow::bail!("Outputs parameter invalid type") };
         anyhow::ensure!(*count >= 1, "Outputs must be 1 or greater");
@@ -105,7 +107,7 @@ impl ModelNodeConstructor for SplitterNode {
 
     /// Sizes every output, counting enum options from the output's column of `sample_data`, and
     /// checks the outputs cover the input port exactly.
-    fn new(sample_data: &DataSheet, params: &Params, prev_layer_sizes: &HashMap<Uuid, usize>) -> anyhow::Result<Self> {
+    fn new(sample_data: &DataSheet, params: &HashMap<Uuid, DataStorage>, prev_layer_sizes: &HashMap<Uuid, usize>) -> anyhow::Result<Self> {
         let outputs = Self::outputs(params, prev_layer_sizes)?;
 
         let mut widths = Vec::with_capacity(outputs.len());

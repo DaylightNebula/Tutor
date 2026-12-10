@@ -5,7 +5,7 @@ use getset::{CopyGetters, Getters};
 use serde::{Deserialize, Serialize};
 use uuid::{Uuid, uuid};
 
-use crate::{data::DataStorage, graph::{Graph, GraphNodeType, GraphNodeTypeId}, nodes::{AvailableInput, AvailableOutput, Parameter, Params, registry::NodeType}};
+use crate::{data::DataStorage, graph::{Graph, GraphNodeType, GraphNodeTypeId}, nodes::{AvailableInput, AvailableOutput, Parameter, registry::NodeType}};
 
 const ID: Uuid = uuid!("01a24e71-dbf3-7298-940f-af96af72cb1c");
 
@@ -37,11 +37,11 @@ pub struct DesignNode {
     #[getset(get_copy = "pub")]
     id: Uuid,
     #[getset(get = "pub")]
-    params: Params,
+    params: HashMap<Uuid, DataStorage>,
     #[getset(get_copy = "pub")]
-    inputs: fn(&Params) -> anyhow::Result<HashMap<Uuid, AvailableInput>>,
+    inputs: fn(&HashMap<Uuid, DataStorage>) -> anyhow::Result<HashMap<Uuid, AvailableInput>>,
     #[getset(get_copy = "pub")]
-    outputs: fn(&Params, &HashMap<Uuid, usize>) -> anyhow::Result<HashMap<Uuid, AvailableOutput>>,
+    outputs: fn(&HashMap<Uuid, DataStorage>, &HashMap<Uuid, usize>) -> anyhow::Result<HashMap<Uuid, AvailableOutput>>,
 }
 
 impl GraphNodeType for DesignNode {
@@ -56,7 +56,7 @@ impl DesignNode {
     /// A node of the registered node type `node_type_id` with every param at its default.
     pub fn from_type_id(node_type_id: Uuid) -> anyhow::Result<Self> {
         let node_type = NodeType::find(node_type_id)?;
-        let params = (node_type.available_params)(&Params::default())
+        let params = (node_type.available_params)(&HashMap::default())
             .into_iter()
             .map(|(param, parameter)| (param, parameter.default_data().clone()))
             .collect();
@@ -87,7 +87,7 @@ impl DesignNode {
     ///
     /// # Errors
     /// * The node type takes no param in `values`, or a value is not one of its param's choices.
-    pub fn set_params(&mut self, values: Params) -> anyhow::Result<()> {
+    pub fn set_params(&mut self, values: HashMap<Uuid, DataStorage>) -> anyhow::Result<()> {
         let node_type = NodeType::find(self.id)?;
         let mut merged = self.params.clone();
         merged.extend(values.clone());
@@ -130,7 +130,7 @@ impl DesignNode {
 #[derive(Serialize, Deserialize)]
 struct SavedDesignNode {
     node_type: Uuid,
-    params: Params
+    params: HashMap<Uuid, DataStorage>
 }
 
 impl From<DesignNode> for SavedDesignNode {

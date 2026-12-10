@@ -8,8 +8,10 @@ use serde::{Deserialize, Serialize};
 use uuid::{Uuid, uuid};
 
 use crate::{
-    data::{DataSheet, DataStorage}, graph::{GraphNodeTypeId, GraphNodeType}, nodes::{
-        AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeConstructor, Parameter, Params, registry::NodeType
+    data::{DataSheet, DataStorage},
+    graph::{GraphNodeTypeId, GraphNodeType},
+    nodes::{
+        AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeConstructor, Parameter, registry::NodeType
     }
 };
 
@@ -48,7 +50,7 @@ impl GraphNodeType for WeightsNode {
 
 impl ModelNodeConstructor for WeightsNode {
     /// The number of outputs and the weight decay strength.
-    fn available_params(_params: &Params) -> HashMap<Uuid, Parameter> {
+    fn available_params(_params: &HashMap<Uuid, DataStorage>) -> HashMap<Uuid, Parameter> {
         [
             (DEPTH_PARAM, Parameter::new("Depth".to_string(), DataStorage::Integer(1))),
             (WEIGHT_DECAY_PARAM, Parameter::new("Weight Decay".to_string(), DataStorage::Decimal(0.0)))
@@ -56,12 +58,12 @@ impl ModelNodeConstructor for WeightsNode {
     }
 
     /// One input port, as wide as whatever feeds it.
-    fn inputs(_params: &Params) -> anyhow::Result<HashMap<Uuid, AvailableInput>> {
+    fn inputs(_params: &HashMap<Uuid, DataStorage>) -> anyhow::Result<HashMap<Uuid, AvailableInput>> {
         Ok([(INPUT, AvailableInput::new("Input".to_string(), InputSize::Inherited))].into_iter().collect())
     }
 
     /// One output port, `depth` wide.
-    fn outputs(params: &Params, _prev_layer_sizes: &HashMap<Uuid, usize>) -> anyhow::Result<HashMap<Uuid, AvailableOutput>> {
+    fn outputs(params: &HashMap<Uuid, DataStorage>, _prev_layer_sizes: &HashMap<Uuid, usize>) -> anyhow::Result<HashMap<Uuid, AvailableOutput>> {
         let DataStorage::Integer(depth) = params.get(&DEPTH_PARAM)
             .context("Missing depth param")?
             else { anyhow::bail!("Depth parameter invalid type") };
@@ -74,7 +76,7 @@ impl ModelNodeConstructor for WeightsNode {
     /// Randomizes weights sized to the input port's width.
     fn new(
         _sample_data: &DataSheet,
-        params: &Params,
+        params: &HashMap<Uuid, DataStorage>,
         input_layer_sizes: &HashMap<Uuid, usize>
     ) -> anyhow::Result<Self> {
         // load critical parameters

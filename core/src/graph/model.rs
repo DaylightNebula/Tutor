@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::{
     data::{DataSheet, DataStorage, DataType, Role}, graph::{Graph, design::DesignGraph}, model::{ColumnScore, Evaluation},
-    nodes::{InputSize, ModelNode, Params, registry::NodeType}
+    nodes::{InputSize, ModelNode, registry::NodeType}
 };
 
 #[derive(Serialize, Deserialize, Clone, Deref, DerefMut)]
@@ -62,7 +62,7 @@ impl ModelGraph {
         for id in order {
             let design_node = &design.nodes[&id];
             let node_type = NodeType::find(design_node.id())?;
-            let params: Params = design_node
+            let params = design_node
                 .params()
                 .clone();
 

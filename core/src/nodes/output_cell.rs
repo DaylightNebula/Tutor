@@ -7,7 +7,7 @@ use uuid::{Uuid, uuid};
 
 use crate::{
     data::{DataConverter, DataSheet, DataStorage, DataType}, graph::{GraphNodeTypeId, GraphNodeType}, nodes::{
-        AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeConstructor, Parameter, Params, outputs::OutputNode, registry::NodeType
+        AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeConstructor, Parameter, outputs::OutputNode, registry::NodeType
     }
 };
 
@@ -44,7 +44,7 @@ impl GraphNodeType for OutputColumnNode {
 }
 
 impl ModelNodeConstructor for OutputColumnNode {    /// The name and data type of the column to predict.
-    fn available_params(_params: &Params) -> HashMap<Uuid, Parameter> {
+    fn available_params(_params: &HashMap<Uuid, DataStorage>) -> HashMap<Uuid, Parameter> {
         [
             (COLUMN_PARAM, Parameter::new("Column".to_string(), DataStorage::Enum(String::new()))),
             (DATA_TYPE_PARAM, Parameter::new("Data Type".to_string(), DataStorage::Enum("Decimal".into()))
@@ -53,13 +53,13 @@ impl ModelNodeConstructor for OutputColumnNode {    /// The name and data type o
     }
 
     /// One input port of raw scores, as wide as whatever feeds it.
-    fn inputs(_params: &Params) -> anyhow::Result<HashMap<Uuid, AvailableInput>> {
+    fn inputs(_params: &HashMap<Uuid, DataStorage>) -> anyhow::Result<HashMap<Uuid, AvailableInput>> {
         Ok([(INPUT, AvailableInput::new("Scores".to_string(), InputSize::Inherited))].into_iter().collect())
     }
 
     /// One output port of predictions, as wide as the input port.
     fn outputs(
-        _params: &Params,
+        _params: &HashMap<Uuid, DataStorage>,
         inputs_layer_sizes: &HashMap<Uuid, usize>
     ) -> anyhow::Result<HashMap<Uuid, AvailableOutput>> {
         let width = *inputs_layer_sizes.get(&INPUT).context("No input provided")?;
@@ -70,7 +70,7 @@ impl ModelNodeConstructor for OutputColumnNode {    /// The name and data type o
     /// does not give one score per enum option, or one for a numeric column.
     fn new(
         sample_data: &DataSheet,
-        params: &Params,
+        params: &HashMap<Uuid, DataStorage>,
         _input_layer_sizes: &HashMap<Uuid, usize>
     ) -> anyhow::Result<Self> {
         let DataStorage::Enum(name) = params.get(&COLUMN_PARAM).context("Column Name Param Missing")?

@@ -7,14 +7,14 @@ use uuid::{Uuid, uuid};
 
 use crate::{
     data::{DataConverter, DataSheet, DataStorage, DataType}, graph::{GraphNodeTypeId, GraphNodeType}, nodes::{
-        AvailableInput, AvailableOutput, ModelNode, ModelNodeConstructor, Parameter, Params, inputs::InputNode, registry::NodeType
+        AvailableInput, AvailableOutput, ModelNode, ModelNodeConstructor, Parameter, inputs::InputNode, registry::NodeType
     }
 };
 
-pub const ID: Uuid                = uuid!("01a24e60-5705-733d-846f-b850bc94b297");
-pub const OUTPUT: Uuid            = uuid!("e2cedb78-017b-426e-a4e3-5c851472cc1d");
-pub const COLUMN_PARAM: Uuid      = uuid!("88a05e95-c53c-4cd8-bb19-6a2df37cfc4d");
-pub const DATA_TYPE_PARAM: Uuid   = uuid!("9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20");
+const ID: Uuid                = uuid!("01a24e60-5705-733d-846f-b850bc94b297");
+const OUTPUT: Uuid            = uuid!("e2cedb78-017b-426e-a4e3-5c851472cc1d");
+const COLUMN_PARAM: Uuid      = uuid!("88a05e95-c53c-4cd8-bb19-6a2df37cfc4d");
+const DATA_TYPE_PARAM: Uuid   = uuid!("9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20");
 
 pub const DATA_TYPES: [(DataType, &str); 4] = [
     (DataType::Decimal, "Decimal"),
@@ -44,7 +44,7 @@ impl GraphNodeType for InputColumnNode {
 
 impl ModelNodeConstructor for InputColumnNode {
     /// The name and data type of the column to read.
-    fn available_params(_params: &Params) -> HashMap<Uuid, Parameter> {
+    fn available_params(_params: &HashMap<Uuid, DataStorage>) -> HashMap<Uuid, Parameter> {
         [
             (COLUMN_PARAM, Parameter::new("Column".to_string(), DataStorage::Enum(String::new()))),
             (DATA_TYPE_PARAM, Parameter::new("Data Type".to_string(), DataStorage::Enum("Decimal".into()))
@@ -53,18 +53,18 @@ impl ModelNodeConstructor for InputColumnNode {
     }
 
     /// No input ports, rows are read through `encode_inputs`.
-    fn inputs(_params: &Params) -> anyhow::Result<HashMap<Uuid, AvailableInput>> {
+    fn inputs(_params: &HashMap<Uuid, DataStorage>) -> anyhow::Result<HashMap<Uuid, AvailableInput>> {
         Ok(HashMap::default())
     }
 
     /// One output port.  Its width depends on the sample data, so it is 0 here and read from
     /// `output_sizes` once the node is created.
-    fn outputs(_params: &Params, _prev_layer_sizes: &HashMap<Uuid, usize>) -> anyhow::Result<HashMap<Uuid, AvailableOutput>> {
+    fn outputs(_params: &HashMap<Uuid, DataStorage>, _prev_layer_sizes: &HashMap<Uuid, usize>) -> anyhow::Result<HashMap<Uuid, AvailableOutput>> {
         Ok([(OUTPUT, AvailableOutput::new("Output".to_string(), 0))].into_iter().collect())
     }
 
     /// Fits a converter to the named input column of `sample_data`.
-    fn new(sample_data: &DataSheet, params: &Params, _prev_layer_sizes: &HashMap<Uuid, usize>) -> anyhow::Result<Self> {
+    fn new(sample_data: &DataSheet, params: &HashMap<Uuid, DataStorage>, _prev_layer_sizes: &HashMap<Uuid, usize>) -> anyhow::Result<Self> {
         let DataStorage::Enum(name) = params.get(&COLUMN_PARAM).context("Column Name Param Missing")?
             else { anyhow::bail!("the {COLUMN_PARAM} param must be a column name") };
         let DataStorage::Enum(data_type) = params.get(&DATA_TYPE_PARAM).context("Data Type Param Missing")?

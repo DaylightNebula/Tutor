@@ -85,16 +85,13 @@ pub struct AvailableOutput {
     size: usize
 }
 
-/// A node's settings, keyed by param name.
-pub type Params = HashMap<Uuid, DataStorage>;
-
 /// Lists a node type's settings and ports and creates nodes of it, used by
 /// [`NodeType`](registry::NodeType) so a [`GraphDesigner`](crate::graph::designer::GraphDesigner)
 /// can offer, check, and build the node type without knowing it.
 pub trait ModelNodeConstructor: GraphNodeType + ModelNode {
     /// Every setting the node type takes with `params` set, keyed by param ID.  Most node types
     /// ignore `params`, but some take more settings as others grow, such as one per output.
-    fn available_params(params: &Params) -> HashMap<Uuid, Parameter>;
+    fn available_params(params: &HashMap<Uuid, DataStorage>) -> HashMap<Uuid, Parameter>;
 
     /// Every input port a node with `params` has, keyed by port name.
     fn inputs(

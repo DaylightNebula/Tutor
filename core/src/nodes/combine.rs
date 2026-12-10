@@ -6,7 +6,7 @@ use uuid::{Uuid, uuid};
 
 use crate::{
     data::{DataSheet, DataStorage}, graph::{GraphNodeTypeId, GraphNodeType}, nodes::{
-        AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeConstructor, Parameter, Params, registry::NodeType
+        AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeConstructor, Parameter, registry::NodeType
     }
 };
 
@@ -37,12 +37,12 @@ impl GraphNodeType for CombineNode {
 
 impl ModelNodeConstructor for CombineNode {
     /// How many input ports to join.
-    fn available_params(_params: &Params) -> HashMap<Uuid, Parameter> {
+    fn available_params(_params: &HashMap<Uuid, DataStorage>) -> HashMap<Uuid, Parameter> {
         [(COUNT_PARAM, Parameter::new("Inputs".to_string(), DataStorage::Integer(2)))].into_iter().collect()
     }
 
     /// `count` input ports, each as wide as whatever feeds it.
-    fn inputs(params: &Params) -> anyhow::Result<HashMap<Uuid, AvailableInput>> {
+    fn inputs(params: &HashMap<Uuid, DataStorage>) -> anyhow::Result<HashMap<Uuid, AvailableInput>> {
         let DataStorage::Integer(count) = params.get(&COUNT_PARAM).context("Missing inputs param")?
             else { anyhow::bail!("Inputs parameter invalid type") };
         anyhow::ensure!(*count >= 1, "Inputs must be 1 or greater");
@@ -53,7 +53,7 @@ impl ModelNodeConstructor for CombineNode {
     }
 
     /// One output port, as wide as every input port together.
-    fn outputs(params: &Params, prev_layer_sizes: &HashMap<Uuid, usize>) -> anyhow::Result<HashMap<Uuid, AvailableOutput>> {
+    fn outputs(params: &HashMap<Uuid, DataStorage>, prev_layer_sizes: &HashMap<Uuid, usize>) -> anyhow::Result<HashMap<Uuid, AvailableOutput>> {
         let width = Self::inputs(params)?
             .keys()
             .map(|port| prev_layer_sizes
@@ -64,7 +64,7 @@ impl ModelNodeConstructor for CombineNode {
     }
 
     /// Records the width of every input port.
-    fn new(_sample_data: &DataSheet, params: &Params, prev_layer_sizes: &HashMap<Uuid, usize>) -> anyhow::Result<Self> {
+    fn new(_sample_data: &DataSheet, params: &HashMap<Uuid, DataStorage>, prev_layer_sizes: &HashMap<Uuid, usize>) -> anyhow::Result<Self> {
         let count = Self::inputs(params)?.len();
         let widths = (0 .. count)
             .map(|index| prev_layer_sizes

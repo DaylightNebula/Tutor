@@ -1,7 +1,7 @@
 use ahash::HashMap;
 use uuid::Uuid;
 
-use crate::{data::DataSheet, nodes::{AvailableInput, AvailableOutput, Parameter, ModelNode, ModelNodeConstructor, Params}};
+use crate::{data::{DataSheet, DataStorage}, nodes::{AvailableInput, AvailableOutput, ModelNode, ModelNodeConstructor, Parameter}};
 
 /// A kind of node that tools such as the model editor can offer, listed with
 /// `inventory::submit! { NodeType::of::<MyNode>("MyNode", "My Node") }` next to the node's impls.
@@ -21,10 +21,10 @@ use crate::{data::DataSheet, nodes::{AvailableInput, AvailableOutput, Parameter,
 pub struct NodeType {
     pub id: Uuid,
     pub display_name: &'static str,
-    pub available_params: fn(&Params) -> HashMap<Uuid, Parameter>,
-    pub inputs: fn(&Params) -> anyhow::Result<HashMap<Uuid, AvailableInput>>,
-    pub outputs: fn(&Params, &HashMap<Uuid, usize>) -> anyhow::Result<HashMap<Uuid, AvailableOutput>>,
-    pub create: fn(&DataSheet, &Params, &HashMap<Uuid, usize>) -> anyhow::Result<Box<dyn ModelNode>>
+    pub available_params: fn(&HashMap<Uuid, DataStorage>) -> HashMap<Uuid, Parameter>,
+    pub inputs: fn(&HashMap<Uuid, DataStorage>) -> anyhow::Result<HashMap<Uuid, AvailableInput>>,
+    pub outputs: fn(&HashMap<Uuid, DataStorage>, &HashMap<Uuid, usize>) -> anyhow::Result<HashMap<Uuid, AvailableOutput>>,
+    pub create: fn(&DataSheet, &HashMap<Uuid, DataStorage>, &HashMap<Uuid, usize>) -> anyhow::Result<Box<dyn ModelNode>>
 }
 
 impl NodeType {

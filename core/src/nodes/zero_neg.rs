@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use uuid::{Uuid, uuid};
 
 use crate::{
-    data::DataSheet, graph::{GraphNodeTypeId, GraphNodeType}, nodes::{
-        AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeConstructor, Parameter, Params, registry::NodeType
+    data::{DataSheet, DataStorage}, graph::{GraphNodeType, GraphNodeTypeId}, nodes::{
+        AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeConstructor, Parameter, registry::NodeType
     }
 };
 
@@ -31,23 +31,23 @@ impl GraphNodeType for ZeroNegativeNode {
 
 impl ModelNodeConstructor for ZeroNegativeNode {
     /// No settings.
-    fn available_params(_params: &Params) -> HashMap<Uuid, Parameter> {
+    fn available_params(_params: &HashMap<Uuid, DataStorage>) -> HashMap<Uuid, Parameter> {
         HashMap::default()
     }
 
     /// One input port, as wide as whatever feeds it.
-    fn inputs(_params: &Params) -> anyhow::Result<HashMap<Uuid, AvailableInput>> {
+    fn inputs(_params: &HashMap<Uuid, DataStorage>) -> anyhow::Result<HashMap<Uuid, AvailableInput>> {
         Ok([(INPUT, AvailableInput::new("Input".to_string(), InputSize::Inherited))].into_iter().collect())
     }
 
     /// One output port, as wide as the input port.
-    fn outputs(_params: &Params, prev_layer_sizes: &HashMap<Uuid, usize>) -> anyhow::Result<HashMap<Uuid, AvailableOutput>> {
+    fn outputs(_params: &HashMap<Uuid, DataStorage>, prev_layer_sizes: &HashMap<Uuid, usize>) -> anyhow::Result<HashMap<Uuid, AvailableOutput>> {
         let width = *prev_layer_sizes.get(&INPUT).context("No input provided")?;
         Ok([(OUTPUT, AvailableOutput::new("Output".to_string(), width))].into_iter().collect())
     }
 
     /// Records the input port's width, there is nothing else to prepare.
-    fn new(_sample_data: &DataSheet, _params: &Params, prev_layer_sizes: &HashMap<Uuid, usize>) -> anyhow::Result<Self> {
+    fn new(_sample_data: &DataSheet, _params: &HashMap<Uuid, DataStorage>, prev_layer_sizes: &HashMap<Uuid, usize>) -> anyhow::Result<Self> {
         let width = *prev_layer_sizes.get(&INPUT).context("No input provided")?;
         Ok(Self { width })
     }
