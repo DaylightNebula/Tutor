@@ -5,14 +5,18 @@ use gearbox::{anyhow::{self, Context}, glam::Vec2, ui::UiBundle};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tutor_core::{
-    graph::designer::GraphDesigner,
-    nodes::registry::{node_type, node_types}
+    data::{DataType, DesignSchema, SchemaEntry},
+    graph::{GraphNodeType, design::{DesignGraph, DesignNode}},
+    nodes::{
+        input_cell::{self, DATA_TYPES, InputColumnNode}, output_cell::{self, OutputColumnNode},
+        registry::NodeType
+    }
 };
 use uuid::Uuid;
 
-use crate::{overlay, tiles::{NodeTile, PortWire, Side, port_id}};
+use crate::{overlay, tiles::{NodeTile, Side, port_id}};
 
-/// Key of the tile positions in a saved design.  `GraphDesigner` ignores keys it doesn't know,
+/// Key of the tile positions in a saved design.  `DesignGraph` ignores keys it doesn't know,
 /// so designs saved by the editor still load anywhere else.
 pub const POSITIONS_KEY: &str = "editor_positions";
 
@@ -35,25 +39,25 @@ type Positions = HashMap<Uuid, [f32; 2]>;
 ///
 /// Fields:
 /// * from: ID of the node the wire leaves.
-/// * output: Name of the output port the wire leaves.
+/// * output: ID of the output port the wire leaves.
 /// * to: ID of the node the wire enters.
-/// * input: Name of the input port the wire enters.
+/// * input: ID of the input port the wire enters.
 /// * anchors: The points the wire bends through, from the output to the input.
 #[derive(Debug, Clone, PartialEq, PartialOrd, Serialize, Deserialize)]
 struct SavedAnchors {
     from: Uuid,
-    output: String,
+    output: Uuid,
     to: Uuid,
-    input: String,
+    input: Uuid,
     anchors: Vec<[f32; 2]>
 }
 
-/// Node graph editor for graph design files (`.tutordesign`), the json written by
-/// `GraphDesigner::serialize` plus the editor's tile positions and wire anchors.  Each node is a
-/// tile, keyed by its node ID, and each wire is a connection from an output port to an input
-/// port.  An input port fed by several wires joins them in the order they were connected.  Tiles
-/// without a saved position are laid out by depth.  The columns a design reads and predicts come
-/// from its column nodes, see `GraphDesigner::schema`.
+/// Node graph editor for graph design files (`.tutordesign`), a serialized `DesignGraph` plus the
+/// editor's tile positions and wire anchors.  Each node is a tile, keyed by its node ID, and each
+/// wire is a link from an output port to an input port.  Every port takes one wire, outputs are
+/// joined with a Combine node and cut apart with a Splitter node.  Tiles without a saved position
+/// are laid out by depth.  The columns a design reads and predicts come from its column nodes,
+/// see `design_schema`.
 ///
 /// Fields:
 /// * tiles: A tile per node of the design, in the order the nodes were added.
@@ -66,25 +70,31 @@ pub struct ModelEditor {
 /// gets none.
 ///
 /// # Errors
-/// * `content` isn't a graph design, see `GraphDesigner::deserialize`.
+/// * `content` isn't a graph design, or is a design from an older version of tutor.
 /// * The positions are invalid.
-pub fn read_design(content: &str) -> anyhow::Result<(GraphDesigner, Positions)> {
-    let designer = GraphDesigner::deserialize(content).context("not a model design")?;
-    let saved: Value = serde_json::from_str(content)?;
+pub fn read_design(content: &str) -> anyhow::Result<(DesignGraph, Positions)> {
+    let saved: Value = serde_json::from_str(content).context("not a model design")?;
+    if saved.get("schema").is_some() {
+        anyhow::bail!("this is an old layer based design, which can no longer be opened");
+    }
+    if saved.get("format").and_then(Value::as_str) == Some("tutor-graph-designer") {
+        anyhow::bail!("this is an old graph design with named ports, which can no longer be opened");
+    }
+    let design: DesignGraph = serde_json::from_value(saved.clone()).context("not a model design")?;
     let positions = match saved.get(POSITIONS_KEY) {
         Some(positions) => serde_json::from_value(positions.clone()).context("tile positions are invalid")?,
         None => Positions::new()
     };
-    Ok((designer, positions))
+    Ok((design, positions))
 }
 
 /// Writes a design with its tile positions, to be read back by `read_design`.
 ///
 /// # Errors
 /// * The design can't be written as json.
-pub fn write_design(designer: &GraphDesigner, positions: &Positions) -> anyhow::Result<String> {
+pub fn write_design(design: &DesignGraph, positions: &Positions) -> anyhow::Result<String> {
     // write through a json value so keys always come out in the same order
-    let mut saved: Value = serde_json::from_str(&designer.serialize()?)?;
+    let mut saved = serde_json::to_value(design)?;
     let fields = saved
         .as_object_mut()
         .context("design wasn't saved as an object")?;
@@ -95,38 +105,71 @@ pub fn write_design(designer: &GraphDesigner, positions: &Positions) -> anyhow::
     Ok(serde_json::to_string_pretty(&saved)?)
 }
 
+/// The columns `design` reads and predicts, from its input and output column nodes, each list
+/// sorted by column name.
+///
+/// # Errors
+/// * A column node has a blank column or an unknown data type.
+/// * A column is read or predicted twice, or both read and predicted.
+pub fn design_schema(design: &DesignGraph) -> anyhow::Result<DesignSchema> {
+    let mut schema = DesignSchema::default();
+    let mut seen: HashMap<String, DataType> = HashMap::new();
+    for node in design.nodes.values() {
+        let (column_param, data_type_param, entries) = match node.id() {
+            id if id == InputColumnNode::type_id() => (input_cell::COLUMN_PARAM, input_cell::DATA_TYPE_PARAM, &mut schema.inputs),
+            id if id == OutputColumnNode::type_id() => (output_cell::COLUMN_PARAM, output_cell::DATA_TYPE_PARAM, &mut schema.outputs),
+            _ => continue
+        };
+        let column = match node.params().get(&column_param) {
+            Some(tutor_core::data::DataStorage::Enum(column)) if !column.trim().is_empty() => column.clone(),
+            _ => anyhow::bail!("a column node has no column set")
+        };
+        let data_type = match node.params().get(&data_type_param) {
+            Some(tutor_core::data::DataStorage::Enum(name)) => DATA_TYPES
+                .iter()
+                .find(|(_, known)| known == name)
+                .map(|(data_type, _)| *data_type)
+                .with_context(|| format!("column {column} has unknown data type {name}"))?,
+            _ => anyhow::bail!("column {column} has no data type set")
+        };
+        anyhow::ensure!(seen.insert(column.clone(), data_type).is_none(), "column {column} is used by more than one column node");
+        entries.push(SchemaEntry { name: column, data_type });
+    }
+    schema.inputs.sort_by(|a, b| a.name.cmp(&b.name));
+    schema.outputs.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(schema)
+}
+
 impl ModelEditor {
-    /// The graph the tiles and their wires draw.  Wires into ports a tile no longer has, such as
+    /// The design the tiles and their wires draw.  Wires into ports a tile no longer has, such as
     /// after a param changed its ports, are left out.
     ///
     /// # Errors
-    /// * A tile's node type or params are refused by the designer.
-    pub fn designer(&self) -> anyhow::Result<GraphDesigner> {
-        let mut designer = GraphDesigner::new();
+    /// * A tile's node type or params are refused by the design.
+    pub fn design(&self) -> anyhow::Result<DesignGraph> {
+        let mut design = DesignGraph::new();
         for tile in &self.tiles {
-            designer.insert_node(tile.tile_id(), tile.node_type().name)?;
-            for (name, value) in tile.params() {
-                designer.set_param(tile.tile_id(), name, value.clone())?;
-            }
+            let mut node = DesignNode::from_type_id(tile.node_type().id)?;
+            node.set_params(tile
+                .params()
+                .iter()
+                .map(|(param, value)| (*param, value.clone()))
+                .collect())
+                .with_context(|| format!("{} has invalid params", tile.title()))?;
+            design.insert_id(tile.tile_id(), node);
         }
 
-        // connect every wire in the order it was made, so ports join their sources in that order
-        let mut wires = self.tiles
-            .iter()
-            .flat_map(|tile| tile
-                .wires()
-                .iter()
-                .map(move |wire| (tile.tile_id(), wire)))
-            .collect::<Vec<(Uuid, &PortWire)>>();
-        wires.sort_by_key(|(_, wire)| wire.order);
-        for (from, wire) in wires {
-            let to = wire.wire.target_tile();
-            let Some(to_port) = self
-                .tile(to)
-                .and_then(|tile| tile.port_name(Side::Input, wire.wire.target_input())) else { continue };
-            designer.connect(from, wire.output, to, to_port)?;
+        // link every wire into a port its target still has
+        for tile in &self.tiles {
+            for wire in tile.wires() {
+                let to = wire.wire.target_tile();
+                let Some(to_port) = self
+                    .tile(to)
+                    .and_then(|target| target.port(Side::Input, wire.wire.target_input())) else { continue };
+                design.link(tile.tile_id(), wire.output, to, to_port)?;
+            }
         }
-        Ok(designer)
+        Ok(design)
     }
 
     /// The tile with `id`, if there is one.
@@ -146,15 +189,24 @@ impl NodeGraphEditor for ModelEditor {
 
     fn open(content: &str) -> anyhow::Result<Self> {
         if content.trim().is_empty() { return Ok(Self::default()) }
-        let (designer, positions) = read_design(content)?;
+        let (design, positions) = read_design(content)?;
 
-        // a tile per node in the order they were added, placed where saved or laid out by depth
-        let mut nodes = designer
-            .nodes()
+        // a tile per node, ordered and placed by depth unless a position was saved
+        let layout = auto_layout(&design);
+        let mut nodes = design
+            .nodes
             .iter()
             .collect::<Vec<_>>();
-        nodes.sort_by_key(|(_, node)| node.rank());
-        let layout = auto_layout(&designer, &nodes);
+        nodes.sort_by(|(a, _), (b, _)| {
+            let place = |id: &Uuid| layout
+                .get(id)
+                .map(|position| (position.x, position.y))
+                .unwrap_or_default();
+            place(a)
+                .partial_cmp(&place(b))
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.cmp(b))
+        });
         let mut tiles = Vec::with_capacity(nodes.len());
         for (id, node) in &nodes {
             let position = positions
@@ -165,28 +217,21 @@ impl NodeGraphEditor for ModelEditor {
             let params = node
                 .params()
                 .iter()
-                .map(|(name, value)| (name.clone(), value.clone()))
+                .map(|(param, value)| (*param, value.clone()))
                 .collect();
-            tiles.push(NodeTile::new(**id, node_type(node.node_type())?, params, position)?);
+            tiles.push(NodeTile::new(**id, NodeType::find(node.id())?, params, position)?);
         }
 
-        // wire every input port's sources in their join order
+        // wire every link
         let mut editor = Self { tiles };
         for (id, node) in &nodes {
-            let mut ports = node
-                .inputs()
-                .iter()
-                .collect::<Vec<_>>();
-            ports.sort_by_key(|(port, _)| port.as_str());
-            for (port, sources) in ports {
-                for source in sources {
-                    editor.tiles
-                        .iter_mut()
-                        .find(|tile| tile.tile_id() == source.node)
-                        .with_context(|| format!("{} reads from missing node {}", designer.describe(**id), source.node))?
-                        .connect(port_id(Side::Output, &source.port), **id, port_id(Side::Input, port))
-                        .with_context(|| format!("cannot connect {} to {}", designer.describe(source.node), designer.describe(**id)))?;
-                }
+            for (output, (to, input)) in node.outgoing_links() {
+                editor.tiles
+                    .iter_mut()
+                    .find(|tile| tile.tile_id() == **id)
+                    .with_context(|| format!("missing node {id}"))?
+                    .connect(port_id(Side::Output, *output), *to, port_id(Side::Input, *input))
+                    .with_context(|| format!("cannot connect node {id} to node {to}"))?;
             }
         }
 
@@ -204,7 +249,7 @@ impl NodeGraphEditor for ModelEditor {
                 .iter()
                 .map(|[x, y]| Vec2::new(*x, *y))
                 .collect();
-            let _ = tile.set_anchors(port_id(Side::Output, &wire.output), wire.to, port_id(Side::Input, &wire.input), points);
+            let _ = tile.set_anchors(port_id(Side::Output, wire.output), wire.to, port_id(Side::Input, wire.input), points);
         }
         Ok(editor)
     }
@@ -214,7 +259,7 @@ impl NodeGraphEditor for ModelEditor {
             .iter()
             .map(|tile| (tile.tile_id(), [tile.position().x, tile.position().y]))
             .collect();
-        let design = write_design(&self.designer()?, &positions)?;
+        let design = write_design(&self.design()?, &positions)?;
 
         // add every anchored wire that is still in the design, sorted so saves always match
         let mut anchors = Vec::new();
@@ -224,12 +269,12 @@ impl NodeGraphEditor for ModelEditor {
                 let to = wire.wire.target_tile();
                 let Some(input) = self
                     .tile(to)
-                    .and_then(|target| target.port_name(Side::Input, wire.wire.target_input())) else { continue };
+                    .and_then(|target| target.port(Side::Input, wire.wire.target_input())) else { continue };
                 anchors.push(SavedAnchors {
                     from: tile.tile_id(),
-                    output: wire.output.to_string(),
+                    output: wire.output,
                     to,
-                    input: input.to_string(),
+                    input,
                     anchors: wire.wire
                         .anchors()
                         .iter()
@@ -249,14 +294,14 @@ impl NodeGraphEditor for ModelEditor {
     }
 
     fn new_tile_options(&self) -> Vec<String> {
-        node_types()
+        NodeType::all()
             .iter()
             .map(|node_type| node_type.display_name.to_string())
             .collect()
     }
 
     fn new_tile(&mut self, name: String, position: Vec2) {
-        let Some(node_type) = node_types()
+        let Some(node_type) = NodeType::all()
             .into_iter()
             .find(|node_type| node_type.display_name == name) else { return };
         match NodeTile::new(Uuid::new_v4(), node_type, BTreeMap::new(), position) {
@@ -282,36 +327,41 @@ impl NodeGraphEditor for ModelEditor {
 }
 
 /// Places every node in a column by its depth, the longest chain of nodes feeding it, so data
-/// flows left to right.  Nodes in a column are stacked in the order given.  Nodes on a cycle or
-/// reading from missing nodes are placed as if those inputs weren't there.
-fn auto_layout(designer: &GraphDesigner, nodes: &[(&Uuid, &tutor_core::graph::designer::DesignNode)]) -> HashMap<Uuid, Vec2> {
-    let inputs: HashMap<Uuid, Vec<Uuid>> = nodes
-        .iter()
-        .map(|(id, node)| {
-            let sources = node
-                .inputs()
-                .values()
-                .flatten()
-                .map(|source| source.node)
-                .filter(|source| designer.nodes().contains_key(source))
-                .collect();
-            (**id, sources)
-        })
+/// flows left to right.  Nodes in a column are stacked in ID order.  Nodes on a cycle or reading
+/// from missing nodes are placed as if those inputs weren't there.
+fn auto_layout(design: &DesignGraph) -> HashMap<Uuid, Vec2> {
+    let mut inputs: HashMap<Uuid, Vec<Uuid>> = design
+        .nodes
+        .keys()
+        .map(|id| (*id, Vec::new()))
         .collect();
+    for (from, node) in &design.nodes {
+        for (to, _) in node.outgoing_links().values() {
+            if let Some(sources) = inputs.get_mut(to) {
+                sources.push(*from);
+            }
+        }
+    }
 
     // work out each node's depth, walking its inputs first
+    let mut ids = design
+        .nodes
+        .keys()
+        .copied()
+        .collect::<Vec<_>>();
+    ids.sort();
     let mut depths: HashMap<Uuid, usize> = HashMap::new();
-    for (id, _) in nodes {
-        depth_of(**id, &inputs, &mut depths, &mut Vec::new());
+    for id in &ids {
+        depth_of(*id, &inputs, &mut depths, &mut Vec::new());
     }
 
     // stack each depth's nodes in a column
     let mut rows: HashMap<usize, usize> = HashMap::new();
-    nodes
+    ids
         .iter()
-        .map(|(id, _)| {
+        .map(|id| {
             let depth = depths
-                .get(*id)
+                .get(id)
                 .copied()
                 .unwrap_or(0);
             let row = rows
@@ -319,7 +369,7 @@ fn auto_layout(designer: &GraphDesigner, nodes: &[(&Uuid, &tutor_core::graph::de
                 .or_default();
             let position = LAYOUT_ORIGIN + Vec2::new(depth as f32 * LAYOUT_COLUMN_SPACING, *row as f32 * LAYOUT_ROW_SPACING);
             *row += 1;
-            (**id, position)
+            (*id, position)
         })
         .collect()
 }
@@ -347,39 +397,47 @@ mod tests {
     use super::*;
 
     use tutor_core::{
-        data::{DataStorage, DataType, DesignSchema, SchemaEntry},
-        graph::designer::DesignPort,
-        nodes::{INPUT_PORT, OUTPUT_PORT, input_column::{COLUMN_PARAM, DATA_TYPE_PARAM}}
+        data::{DataSheet, DataStorage},
+        graph::model::ModelGraph,
+        nodes::{combine::{self, CombineNode}, weights::{self, WeightsNode}, zero_neg::{self, ZeroNegativeNode}}
     };
 
-    use crate::tiles::{INPUT_NODE, OUTPUT_NODE};
+    /// Adds a node of type `type_id` with the given params to `design`, giving its ID.
+    fn add(design: &mut DesignGraph, type_id: Uuid, params: &[(Uuid, DataStorage)]) -> anyhow::Result<Uuid> {
+        let mut node = DesignNode::from_type_id(type_id)?;
+        node.set_params(params
+            .iter()
+            .cloned()
+            .collect())?;
+        Ok(design.insert(node))
+    }
 
-    /// A design where two input columns feed a weights node in the order `[second, first]`,
-    /// followed by an activation and an output column.  Gives the design and the node IDs in the
-    /// order first, second, weights, activation, output.
-    fn design() -> anyhow::Result<(GraphDesigner, [Uuid; 5])> {
-        let mut designer = GraphDesigner::new();
-        let first = designer.add_node(INPUT_NODE)?;
-        let second = designer.add_node(INPUT_NODE)?;
-        let weights = designer.add_node("Weights")?;
-        let activation = designer.add_node("ZeroNegative")?;
-        let output = designer.add_node(OUTPUT_NODE)?;
-        designer.set_param(first, COLUMN_PARAM, DataStorage::Enum("x".into()))?;
-        designer.set_param(second, COLUMN_PARAM, DataStorage::Enum("y".into()))?;
-        designer.set_param(weights, "depth", DataStorage::Integer(2))?;
-        designer.set_param(output, COLUMN_PARAM, DataStorage::Enum("label".into()))?;
-        designer.set_param(output, DATA_TYPE_PARAM, DataStorage::Enum("Enum".into()))?;
-        designer.connect(second, OUTPUT_PORT, weights, INPUT_PORT)?;
-        designer.connect(first, OUTPUT_PORT, weights, INPUT_PORT)?;
-        designer.connect(weights, OUTPUT_PORT, activation, INPUT_PORT)?;
-        designer.connect(activation, OUTPUT_PORT, output, INPUT_PORT)?;
-        Ok((designer, [first, second, weights, activation, output]))
+    /// A design where two input columns are joined by a combine node in the order `[first,
+    /// second]`, followed by weights, an activation, and an output column.  Gives the design and
+    /// the node IDs in the order first, second, combine, weights, activation, output.
+    fn design() -> anyhow::Result<(DesignGraph, [Uuid; 6])> {
+        let mut design = DesignGraph::new();
+        let first = add(&mut design, InputColumnNode::type_id(), &[(input_cell::COLUMN_PARAM, DataStorage::Enum("x".into()))])?;
+        let second = add(&mut design, InputColumnNode::type_id(), &[(input_cell::COLUMN_PARAM, DataStorage::Enum("y".into()))])?;
+        let combine = add(&mut design, CombineNode::type_id(), &[(combine::COUNT_PARAM, DataStorage::Integer(2))])?;
+        let weights = add(&mut design, WeightsNode::type_id(), &[(weights::DEPTH_PARAM, DataStorage::Integer(2))])?;
+        let activation = add(&mut design, ZeroNegativeNode::type_id(), &[])?;
+        let output = add(&mut design, OutputColumnNode::type_id(), &[
+            (output_cell::COLUMN_PARAM, DataStorage::Enum("label".into())),
+            (output_cell::DATA_TYPE_PARAM, DataStorage::Enum("Enum".into()))
+        ])?;
+        design.link(first, input_cell::OUTPUT, combine, combine::input_port(0))?;
+        design.link(second, input_cell::OUTPUT, combine, combine::input_port(1))?;
+        design.link(combine, combine::OUTPUT, weights, weights::INPUT)?;
+        design.link(weights, weights::OUTPUT, activation, zero_neg::INPUT)?;
+        design.link(activation, zero_neg::OUTPUT, output, output_cell::INPUT)?;
+        Ok((design, [first, second, combine, weights, activation, output]))
     }
 
     /// The design's json as the editor saves it, with no positions.
-    fn saved_design() -> anyhow::Result<(String, [Uuid; 5])> {
-        let (designer, ids) = design()?;
-        Ok((write_design(&designer, &Positions::new())?, ids))
+    fn saved_design() -> anyhow::Result<(String, [Uuid; 6])> {
+        let (design, ids) = design()?;
+        Ok((write_design(&design, &Positions::new())?, ids))
     }
 
     /// The tile with `id` in `editor`.
@@ -389,17 +447,19 @@ mod tests {
             .with_context(|| format!("no tile {id}"))
     }
 
-    /// The sources feeding the input port of node `id` in `designer`.
-    fn sources(designer: &GraphDesigner, id: Uuid) -> Vec<Uuid> {
-        designer
-            .nodes()
-            .get(&id)
-            .and_then(|node| node.inputs().get(INPUT_PORT))
-            .map(|sources| sources
-                .iter()
-                .map(|source: &DesignPort| source.node)
-                .collect())
-            .unwrap_or_default()
+    /// Every link into node `id` of `design`, as the node it comes from and the input it enters.
+    fn sources(design: &DesignGraph, id: Uuid) -> Vec<(Uuid, Uuid)> {
+        let mut sources = design
+            .nodes
+            .iter()
+            .flat_map(|(from, node)| node
+                .outgoing_links()
+                .values()
+                .filter(|(to, _)| *to == id)
+                .map(|(_, input)| (*from, *input)))
+            .collect::<Vec<_>>();
+        sources.sort();
+        sources
     }
 
     #[test]
@@ -423,41 +483,52 @@ mod tests {
     }
 
     #[test]
-    fn saving_keeps_every_node_and_the_join_order_of_its_sources() -> anyhow::Result<()> {
-        let (saved, [first, second, weights, activation, output]) = saved_design()?;
+    fn old_named_port_designs_fail_to_open_clearly() {
+        let error = ModelEditor::open(r#"{"format": "tutor-graph-designer", "next_rank": 0, "nodes": {}}"#).expect_err("old design opened");
+
+        assert!(format!("{error:#}").contains("named ports"), "{error:#}");
+    }
+
+    #[test]
+    fn saving_keeps_every_node_and_link() -> anyhow::Result<()> {
+        let (saved, [first, second, combine, weights, activation, output]) = saved_design()?;
 
         let editor = ModelEditor::open(&saved)?;
-        let (designer, _) = read_design(&editor.save()?)?;
+        let (design, _) = read_design(&editor.save()?)?;
 
-        assert_eq!(designer.nodes().len(), 5);
-        assert!(sources(&designer, first).is_empty());
-        assert_eq!(sources(&designer, weights), vec![second, first]);
-        assert_eq!(sources(&designer, activation), vec![weights]);
-        assert_eq!(sources(&designer, output), vec![activation]);
+        assert_eq!(design.nodes.len(), 6);
+        assert!(sources(&design, first).is_empty());
+        let mut expected = vec![(first, combine::input_port(0)), (second, combine::input_port(1))];
+        expected.sort();
+        assert_eq!(sources(&design, combine), expected);
+        assert_eq!(sources(&design, weights), vec![(combine, weights::INPUT)]);
+        assert_eq!(sources(&design, activation), vec![(weights, zero_neg::INPUT)]);
+        assert_eq!(sources(&design, output), vec![(activation, output_cell::INPUT)]);
         Ok(())
     }
 
     #[test]
-    fn saved_designs_still_build_into_models() -> anyhow::Result<()> {
+    fn saved_designs_convert_into_models() -> anyhow::Result<()> {
         let (saved, ids) = saved_design()?;
         let entry = |name: &str, data_type| SchemaEntry { name: name.into(), data_type };
         let schema = DesignSchema {
             inputs: vec![entry("x", DataType::Decimal), entry("y", DataType::Decimal)],
             outputs: vec![entry("label", DataType::Enum)]
         };
-        let sheet = tutor_core::data::DataSheet::from_csv(schema.to_schema(), "x,y,label\n1,2,a\n3,4,b\n")?;
+        let sheet = DataSheet::from_csv(schema.to_schema(), "x,y,label\n1,2,a\n3,4,b\n")?;
 
         let editor = ModelEditor::open(&saved)?;
-        let model = read_design(&editor.save()?)?.0.build(&sheet)?;
-        assert_eq!(read_design(&editor.save()?)?.0.schema()?, schema);
+        let (design, _) = read_design(&editor.save()?)?;
+        let model = ModelGraph::from_design_graph(&design, &sheet)?;
 
-        assert_eq!(model.order().len(), ids.len());
+        assert_eq!(design_schema(&design)?, schema);
+        assert_eq!(model.nodes.len(), ids.len());
         Ok(())
     }
 
     #[test]
     fn positions_are_saved_and_reopened() -> anyhow::Result<()> {
-        let (saved, [_, _, weights, _, _]) = saved_design()?;
+        let (saved, [_, _, _, weights, _, _]) = saved_design()?;
         let mut editor = ModelEditor::open(&saved)?;
         editor
             .tiles_mut()
@@ -476,7 +547,7 @@ mod tests {
     fn tiles_dropped_in_the_graph_save_their_new_position() -> anyhow::Result<()> {
         use deltos_node_graphs::SharedGraph;
 
-        let (saved, [_, _, weights, _, _]) = saved_design()?;
+        let (saved, [_, _, _, weights, _, _]) = saved_design()?;
         let graph = std::sync::Mutex::new(ModelEditor::open(&saved)?);
 
         graph.set_tile_position(weights, Vec2::new(321.0, 654.0));
@@ -488,7 +559,7 @@ mod tests {
 
     #[test]
     fn unsaved_positions_are_laid_out_by_depth() -> anyhow::Result<()> {
-        let (saved, [first, second, weights, activation, output]) = saved_design()?;
+        let (saved, [first, second, combine, weights, activation, output]) = saved_design()?;
         let mut value: Value = serde_json::from_str(&saved)?;
         value
             .as_object_mut()
@@ -500,7 +571,8 @@ mod tests {
         let x = |id: Uuid| tile(&editor, id).map(|tile| tile.position().x);
         assert_eq!(x(first)?, x(second)?);
         assert_ne!(tile(&editor, first)?.position().y, tile(&editor, second)?.position().y);
-        assert!(x(first)? < x(weights)?);
+        assert!(x(first)? < x(combine)?);
+        assert!(x(combine)? < x(weights)?);
         assert!(x(weights)? < x(activation)?);
         assert!(x(activation)? < x(output)?);
         Ok(())
@@ -529,21 +601,21 @@ mod tests {
             .iter()
             .map(NodeGraphTile::title)
             .collect::<Vec<_>>();
-        assert_eq!(titles, ["Input Column", "Output Column", "Weights", "Zero Negative (ReLU)"]);
-        assert_eq!(read_design(&editor.save()?)?.0.nodes().len(), 4);
+        assert_eq!(titles, ["Combine", "Input Cell", "Output Cell", "Splitter", "Weights", "Zero Negative (ReLU)"]);
+        assert_eq!(read_design(&editor.save()?)?.0.nodes.len(), 6);
         Ok(())
     }
 
     #[test]
     fn wire_anchors_are_saved_and_reopened() -> anyhow::Result<()> {
-        let (saved, [first, _, weights, _, _]) = saved_design()?;
+        let (saved, [first, _, combine, _, _, _]) = saved_design()?;
         let mut editor = ModelEditor::open(&saved)?;
         let anchors = vec![Vec2::new(10.0, 20.0), Vec2::new(-5.5, 300.0)];
         editor.tiles
             .iter_mut()
             .find(|tile| tile.tile_id() == first)
             .context("no first tile")?
-            .set_anchors(port_id(Side::Output, OUTPUT_PORT), weights, port_id(Side::Input, INPUT_PORT), anchors.clone())?;
+            .set_anchors(port_id(Side::Output, input_cell::OUTPUT), combine, port_id(Side::Input, combine::input_port(0)), anchors.clone())?;
 
         let reopened = ModelEditor::open(&editor.save()?)?;
 
@@ -566,8 +638,8 @@ mod tests {
 
             // the editor adds positions but keeps the graph as it was
             let (original, _) = read_design(&text)?;
-            assert_eq!(saved.serialize()?, original.serialize()?, "{}", path.display());
-            assert!(!saved.schema()?.inputs.is_empty(), "{} has no input columns", path.display());
+            assert_eq!(serde_json::to_value(&saved)?, serde_json::to_value(&original)?, "{}", path.display());
+            assert!(!design_schema(&saved)?.inputs.is_empty(), "{} has no input columns", path.display());
             opened += 1;
         }
         assert_eq!(opened, 4);
@@ -581,25 +653,10 @@ mod tests {
 
         let editor = ModelEditor::open(&saved)?;
 
-        assert_eq!(editor.designer()?.schema()?, DesignSchema {
+        assert_eq!(design_schema(&editor.design()?)?, DesignSchema {
             inputs: vec![entry("x", DataType::Decimal), entry("y", DataType::Decimal)],
             outputs: vec![entry("label", DataType::Enum)]
         });
-        Ok(())
-    }
-
-    #[test]
-    fn schemas_saved_by_older_editors_are_dropped() -> anyhow::Result<()> {
-        let (saved, _) = saved_design()?;
-        let mut value: Value = serde_json::from_str(&saved)?;
-        value
-            .as_object_mut()
-            .context("design wasn't saved as an object")?
-            .insert("schema".into(), serde_json::json!({ "inputs": [], "outputs": [] }));
-
-        let editor = ModelEditor::open(&value.to_string())?;
-
-        assert!(!editor.save()?.contains("\"schema\""));
         Ok(())
     }
 
@@ -610,15 +667,15 @@ mod tests {
 
     #[test]
     fn removed_tiles_are_left_out_of_the_design() -> anyhow::Result<()> {
-        let (saved, [_, second, weights, _, _]) = saved_design()?;
+        let (saved, [_, second, combine, _, _, _]) = saved_design()?;
         let mut editor = ModelEditor::open(&saved)?;
 
         // the node graph disconnects wires into a tile before removing it, wires out of it go with it
         editor.remove_tile(second)?;
 
-        let (designer, _) = read_design(&editor.save()?)?;
-        assert!(!designer.nodes().contains_key(&second));
-        assert_eq!(sources(&designer, weights).len(), 1);
+        let (design, _) = read_design(&editor.save()?)?;
+        assert!(!design.nodes.contains_key(&second));
+        assert_eq!(sources(&design, combine).len(), 1);
         assert!(editor.remove_tile(second).is_err());
         Ok(())
     }

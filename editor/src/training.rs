@@ -1,4 +1,4 @@
-use std::{path::Path, sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::{AtomicBool, Ordering}}, time::Duration};
+use std::{path::Path, sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
 
 use anarchy::{Component, EntityID, Event, Query, ResMut, Resource, World};
 use deltos::{DeltosEditor, editors::text::OpenFile, notify::NotifyLevel, sources::TaskResult};
@@ -9,9 +9,9 @@ use gearbox::{
     glam::Vec4,
     ui::{Activate, AlignItems, ContextMenu, Display, JustifyContent, Node, Rect, Tone, UiBundle, Val, px, themed::{self, Label}}
 };
-use tutor_core::{data::DataSheet, model::{Evaluation, TrainingProgress, TrainingSummary}};
+use tutor_core::{data::DataSheet, graph::model::ModelGraph, model::{Evaluation, TrainingProgress, TrainingSummary}};
 
-use crate::{editor::read_design, overlay::{OverlayPanel, component, has, overlay_of, toggle_panel}};
+use crate::{editor::{design_schema, read_design}, overlay::{OverlayPanel, component, has, overlay_of, toggle_panel}};
 
 /// How far each training step moves the parameters, the same as the iris trainer uses.
 const LEARNING_RATE: f32 = 0.05;
@@ -303,7 +303,7 @@ async fn pick_and_train(design: &str, design_name: &str, run: &SharedRun, stop: 
     train(design, design_name, &data_name, &csv, stop, |line| log(run, line)).map(Some)
 }
 
-/// Builds a design and trains it on csv rows until its loss stops improving or `stop` is set,
+/// Converts a design and trains it on csv rows until its loss stops improving or `stop` is set,
 /// then tests it.  A stopped model keeps what it learned and is tested like any other.
 ///
 /// Rows alternate between training and testing, as the iris trainer splits them.  Each step and
@@ -319,9 +319,9 @@ async fn pick_and_train(design: &str, design_name: &str, run: &SharedRun, stop: 
 ///
 /// # Errors
 /// * The design can't be read, or its column nodes name no inputs, no outputs, or blank or
-///   conflicting columns, see `GraphDesigner::schema`.
+///   conflicting columns, see `design_schema`.
 /// * The csv doesn't fit the schema, see `DataSheet::from_csv`.
-/// * There are too few rows to train on, or the design can't be built or trained on them.
+/// * There are too few rows to train on, or the design can't be converted or trained on them.
 /// * The trained model can't be saved.
 pub fn train(
     design: &str,
@@ -331,10 +331,8 @@ pub fn train(
     stop: &AtomicBool,
     mut log: impl FnMut(String)
 ) -> anyhow::Result<TrainedModel> {
-    let (designer, _) = read_design(design).context("the design can't be read")?;
-    let schema = designer
-        .schema()
-        .context("the design's column nodes don't make a schema")?;
+    let (graph_design, _) = read_design(design).context("the design can't be read")?;
+    let schema = design_schema(&graph_design).context("the design's column nodes don't make a schema")?;
     anyhow::ensure!(!schema.inputs.is_empty(), "the design reads no columns, add an Input Column node");
     anyhow::ensure!(!schema.outputs.is_empty(), "the design predicts no columns, add an Output Column node");
 
@@ -349,20 +347,46 @@ pub fn train(
     anyhow::ensure!(train_count > 0, "{data_name} has no rows to train on");
     log(format!("Training on {train_count} rows, testing on {test_count}"));
 
-    // build and train the model
-    let mut model = designer
-        .build(&train_rows)
-        .context("the design can't be built for this data")?;
-    let summary = model.train_with_progress(
-        &train_rows,
-        LEARNING_RATE,
-        BATCH_SIZE,
-        MIN_IMPROVEMENT,
-        PATIENCE,
-        REPORT_EVERY,
-        stop,
-        |progress| log(progress_line(progress))
-    )?;
+    // convert the design, then train until the loss plateaus or a stop is asked for
+    let mut model = ModelGraph::from_design_graph(&graph_design, &train_rows)
+        .context("the design can't be converted for this data")?;
+    let start_time = Instant::now();
+    let mut best_loss = f32::INFINITY;
+    let mut epochs_without_improvement = 0;
+    let mut epoch = 0;
+    let summary = loop {
+        let loss = model.train_epoch(&train_rows, LEARNING_RATE, BATCH_SIZE)?;
+        epoch += 1;
+
+        // only a big enough drop resets the count of epochs without improvement
+        if loss < best_loss * (1.0 - MIN_IMPROVEMENT) {
+            best_loss = loss;
+            epochs_without_improvement = 0;
+        } else {
+            epochs_without_improvement += 1;
+        }
+
+        if epoch % REPORT_EVERY == 0 {
+            log(progress_line(&TrainingProgress {
+                epoch,
+                loss,
+                best_loss,
+                evaluation: model.evaluate(&train_rows)?,
+                elapsed: start_time.elapsed()
+            }));
+        }
+
+        let stopped = stop.load(Ordering::Relaxed);
+        if stopped || epochs_without_improvement >= PATIENCE {
+            break TrainingSummary {
+                epochs: epoch,
+                stopped,
+                best_loss,
+                evaluation: model.evaluate(&train_rows)?,
+                duration: start_time.elapsed()
+            };
+        }
+    };
     let reason = if summary.stopped { "Stopped early" } else { "Stopped" };
     log(format!("{reason} at epoch {} after {}", summary.epochs, seconds(summary.duration)));
 
@@ -371,8 +395,7 @@ pub fn train(
         0 => None,
         _ => Some(model.evaluate(&test_rows)?)
     };
-    let bytes = model
-        .serialize()
+    let bytes = serde_json::to_string(&model)
         .context("the trained model can't be saved")?
         .into_bytes();
     Ok(TrainedModel {
@@ -658,31 +681,49 @@ mod tests {
     use super::*;
     use tutor_core::{
         data::DataStorage,
-        graph::{designer::GraphDesigner, model::GraphModel},
-        nodes::{INPUT_PORT, OUTPUT_PORT, input_column::{COLUMN_PARAM, DATA_TYPE_PARAM}}
+        graph::{GraphNodeType, design::{DesignGraph, DesignNode}},
+        nodes::{
+            combine::{self, CombineNode}, input_cell::{self, InputColumnNode}, output_cell::{self, OutputColumnNode},
+            weights::{self, WeightsNode}
+        }
     };
+    use uuid::Uuid;
 
     use crate::editor::write_design;
 
-    /// A design joining the input columns `inputs`, decimals, into a weights node, which predicts
-    /// the enum `label` if `with_output` is set.
+    /// Adds a node of type `type_id` with the given params to `design`, giving its ID.
+    fn add(design: &mut DesignGraph, type_id: Uuid, params: &[(Uuid, DataStorage)]) -> anyhow::Result<Uuid> {
+        let mut node = DesignNode::from_type_id(type_id)?;
+        node.set_params(params
+            .iter()
+            .cloned()
+            .collect())?;
+        Ok(design.insert(node))
+    }
+
+    /// A design joining the input columns `inputs`, decimals, with a combine node into a weights
+    /// node, which predicts the enum `label` if `with_output` is set.
     fn design(inputs: &[&str], with_output: bool) -> anyhow::Result<String> {
-        let mut designer = GraphDesigner::new();
-        let weights = designer.add_node("Weights")?;
-        designer.set_param(weights, "depth", DataStorage::Integer(2))?;
-        designer.set_param(weights, "weight_decay", DataStorage::Decimal(1e-2))?;
-        for column in inputs {
-            let input = designer.add_node("InputColumn")?;
-            designer.set_param(input, COLUMN_PARAM, DataStorage::Enum(column.to_string()))?;
-            designer.connect(input, OUTPUT_PORT, weights, INPUT_PORT)?;
+        let mut design = DesignGraph::new();
+        let count = i32::try_from(inputs.len().max(1))?;
+        let join = add(&mut design, CombineNode::type_id(), &[(combine::COUNT_PARAM, DataStorage::Integer(count))])?;
+        let scores = add(&mut design, WeightsNode::type_id(), &[
+            (weights::DEPTH_PARAM, DataStorage::Integer(2)),
+            (weights::WEIGHT_DECAY_PARAM, DataStorage::Decimal(1e-2))
+        ])?;
+        design.link(join, combine::OUTPUT, scores, weights::INPUT)?;
+        for (index, column) in inputs.iter().enumerate() {
+            let input = add(&mut design, InputColumnNode::type_id(), &[(input_cell::COLUMN_PARAM, DataStorage::Enum(column.to_string()))])?;
+            design.link(input, input_cell::OUTPUT, join, combine::input_port(index))?;
         }
         if with_output {
-            let output = designer.add_node("OutputColumn")?;
-            designer.set_param(output, COLUMN_PARAM, DataStorage::Enum("label".into()))?;
-            designer.set_param(output, DATA_TYPE_PARAM, DataStorage::Enum("Enum".into()))?;
-            designer.connect(weights, OUTPUT_PORT, output, INPUT_PORT)?;
+            let output = add(&mut design, OutputColumnNode::type_id(), &[
+                (output_cell::COLUMN_PARAM, DataStorage::Enum("label".into())),
+                (output_cell::DATA_TYPE_PARAM, DataStorage::Enum("Enum".into()))
+            ])?;
+            design.link(scores, weights::OUTPUT, output, output_cell::INPUT)?;
         }
-        write_design(&designer, &Default::default())
+        write_design(&design, &Default::default())
     }
 
     /// The design reading `x` and `y` to predict `label`.
@@ -746,9 +787,9 @@ mod tests {
     fn trained_models_load_back_from_their_bytes() -> anyhow::Result<()> {
         let model = train(&full_design()?, "test.tutordesign", "data.csv", &csv(), &AtomicBool::new(false), |_| {})?;
 
-        let loaded = GraphModel::deserialize(std::str::from_utf8(&model.bytes)?)?;
+        let loaded: ModelGraph = serde_json::from_slice(&model.bytes)?;
 
-        assert_eq!(loaded.nodes().len(), 4);
+        assert_eq!(loaded.nodes.len(), 5);
         Ok(())
     }
 

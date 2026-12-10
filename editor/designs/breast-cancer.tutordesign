@@ -1,586 +1,654 @@
 {
-  "format": "tutor-graph-designer",
-  "next_rank": 34,
   "nodes": {
-    "02c4bbef-9588-4b94-8c32-25411b94fe9d": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "concavity_se"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 10
-    },
-    "0b09bcf7-8626-4cb8-8258-b80bf720d70a": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "radius_worst"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 20
-    },
-    "0ef1565c-ff31-446d-88fc-5b73168d3d61": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "area_mean"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 0
-    },
-    "24453337-872f-48bf-8d12-aa954f412baa": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "radius_mean"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 18
-    },
-    "25e841b2-ba2c-432b-9dcc-88a6cc4a8d51": {
-      "inputs": {
-        "input": [
-          {
-            "node": "3ee8053f-627d-45f6-9713-bdbb5f3c9a62",
-            "port": "output"
+    "0150ac64-d5ec-406a-aba2-034ecc843ec5": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "concave points_worst"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
           }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e0556"
         ]
-      },
-      "node_type": "Weights",
-      "params": {
-        "depth": {
-          "Integer": 2
-        },
-        "weight_decay": {
-          "Decimal": 0.009999999776482582
-        }
-      },
-      "rank": 32
+      }
     },
-    "2689ff26-7a36-467c-9469-188753293cf6": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "concave points_worst"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 8
-    },
-    "2ca68ed2-a5a6-45db-98ff-4fd5f7947ffa": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "fractal_dimension_worst"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 14
-    },
-    "2e3ea2ea-928a-42bb-91fe-48557e262771": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "perimeter_se"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 16
-    },
-    "34313f20-ec91-4f48-b067-0daf75119cfa": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "perimeter_worst"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 17
-    },
-    "3ee8053f-627d-45f6-9713-bdbb5f3c9a62": {
-      "inputs": {
-        "input": [
-          {
-            "node": "f63019b1-2f5d-458b-a34c-ecf4d92bbba4",
-            "port": "output"
+    "0b491b75-6e33-4183-a99b-42f1ab002bdc": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "concavity_worst"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
           }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e0559"
         ]
-      },
-      "node_type": "ZeroNegative",
-      "params": {},
-      "rank": 31
+      }
     },
-    "40c0fe6b-fdcf-41ca-9d34-c775714e3544": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "area_se"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 1
-    },
-    "4d0c2afc-bcc3-4c5e-b8f3-67a5e7b6f287": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "radius_se"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 19
-    },
-    "603ead1f-02ba-4d40-ae8d-a074bda936c8": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "concave points_mean"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 6
-    },
-    "67dcce26-ae0a-4516-81ca-cee5f5e4567f": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "smoothness_mean"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 21
-    },
-    "6ff8370b-f688-4ad0-80af-b2a2ce41e7c0": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "compactness_se"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 4
-    },
-    "797d8fe8-fa9a-48cd-a33c-2d5d430081c3": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "symmetry_mean"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 24
-    },
-    "8ea0c082-1510-450b-bc6a-b3d5882cbda4": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "texture_se"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 28
-    },
-    "8ec8f6c8-0b84-4bb8-b368-e70468c154ce": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "texture_mean"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 27
-    },
-    "9846a1be-d056-4e70-a28e-459898af80bd": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "compactness_worst"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 5
-    },
-    "9e7eaec4-875a-49cd-b6de-df7d399a9d88": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "compactness_mean"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 3
-    },
-    "a9fa22b5-0520-4139-9bcf-37edb539560d": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "fractal_dimension_mean"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 12
-    },
-    "abaec3ae-0a09-4091-a3c1-5c5c51dca8d6": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "fractal_dimension_se"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 13
-    },
-    "bbcd670a-72f2-419b-9d1e-cd6264b01566": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "perimeter_mean"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 15
-    },
-    "bed97e82-0beb-4e1c-9287-54b6b22c7687": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "concavity_worst"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 11
-    },
-    "c6a868dc-ecfa-4359-ad0c-22c52960ee75": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "area_worst"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 2
-    },
-    "d3edc955-6269-403b-af5d-f2f73f291b42": {
-      "inputs": {
-        "input": [
-          {
-            "node": "25e841b2-ba2c-432b-9dcc-88a6cc4a8d51",
-            "port": "output"
+    "0de8c8f5-f29f-43f8-be02-cc67b2a736bb": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "compactness_se"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
           }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e0552"
         ]
-      },
-      "node_type": "OutputColumn",
-      "params": {
-        "column": {
-          "Enum": "diagnosis"
-        },
-        "data_type": {
-          "Enum": "Enum"
-        }
-      },
-      "rank": 33
+      }
     },
-    "df66cb78-f13e-4ef9-9693-ed1c36dba155": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "smoothness_worst"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 23
-    },
-    "df8d65c0-1e92-41a2-b167-5a7807578461": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "symmetry_worst"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 26
-    },
-    "e8b6046f-c87c-492e-a625-e514ebfdb37c": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "texture_worst"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 29
-    },
-    "e945c4e0-1182-443d-bc04-64f779173a19": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "concave points_se"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 7
-    },
-    "ea678bb4-be32-476b-a2a0-c50ac3a32aef": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "smoothness_se"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 22
-    },
-    "ef187cdd-c4a8-431d-8bdf-d7cd7462f49f": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "concavity_mean"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 9
-    },
-    "ef3a122c-69b3-427a-83a4-beed1a26b44c": {
-      "inputs": {},
-      "node_type": "InputColumn",
-      "params": {
-        "column": {
-          "Enum": "symmetry_se"
-        },
-        "data_type": {
-          "Enum": "Decimal"
-        }
-      },
-      "rank": 25
-    },
-    "f63019b1-2f5d-458b-a34c-ecf4d92bbba4": {
-      "inputs": {
-        "input": [
-          {
-            "node": "0ef1565c-ff31-446d-88fc-5b73168d3d61",
-            "port": "output"
+    "1d9a74f0-fe1d-4f22-ac9f-2a32cc4f8e06": {
+      "data": {
+        "node_type": "01a24e67-5182-7680-b024-c9fc0f9a256b",
+        "params": {
+          "48033355-fc24-4fb6-b794-178819c0acfe": {
+            "Decimal": 0.009999999776482582
           },
-          {
-            "node": "40c0fe6b-fdcf-41ca-9d34-c775714e3544",
-            "port": "output"
-          },
-          {
-            "node": "c6a868dc-ecfa-4359-ad0c-22c52960ee75",
-            "port": "output"
-          },
-          {
-            "node": "9e7eaec4-875a-49cd-b6de-df7d399a9d88",
-            "port": "output"
-          },
-          {
-            "node": "6ff8370b-f688-4ad0-80af-b2a2ce41e7c0",
-            "port": "output"
-          },
-          {
-            "node": "9846a1be-d056-4e70-a28e-459898af80bd",
-            "port": "output"
-          },
-          {
-            "node": "603ead1f-02ba-4d40-ae8d-a074bda936c8",
-            "port": "output"
-          },
-          {
-            "node": "e945c4e0-1182-443d-bc04-64f779173a19",
-            "port": "output"
-          },
-          {
-            "node": "2689ff26-7a36-467c-9469-188753293cf6",
-            "port": "output"
-          },
-          {
-            "node": "ef187cdd-c4a8-431d-8bdf-d7cd7462f49f",
-            "port": "output"
-          },
-          {
-            "node": "02c4bbef-9588-4b94-8c32-25411b94fe9d",
-            "port": "output"
-          },
-          {
-            "node": "bed97e82-0beb-4e1c-9287-54b6b22c7687",
-            "port": "output"
-          },
-          {
-            "node": "a9fa22b5-0520-4139-9bcf-37edb539560d",
-            "port": "output"
-          },
-          {
-            "node": "abaec3ae-0a09-4091-a3c1-5c5c51dca8d6",
-            "port": "output"
-          },
-          {
-            "node": "2ca68ed2-a5a6-45db-98ff-4fd5f7947ffa",
-            "port": "output"
-          },
-          {
-            "node": "bbcd670a-72f2-419b-9d1e-cd6264b01566",
-            "port": "output"
-          },
-          {
-            "node": "2e3ea2ea-928a-42bb-91fe-48557e262771",
-            "port": "output"
-          },
-          {
-            "node": "34313f20-ec91-4f48-b067-0daf75119cfa",
-            "port": "output"
-          },
-          {
-            "node": "24453337-872f-48bf-8d12-aa954f412baa",
-            "port": "output"
-          },
-          {
-            "node": "4d0c2afc-bcc3-4c5e-b8f3-67a5e7b6f287",
-            "port": "output"
-          },
-          {
-            "node": "0b09bcf7-8626-4cb8-8258-b80bf720d70a",
-            "port": "output"
-          },
-          {
-            "node": "67dcce26-ae0a-4516-81ca-cee5f5e4567f",
-            "port": "output"
-          },
-          {
-            "node": "ea678bb4-be32-476b-a2a0-c50ac3a32aef",
-            "port": "output"
-          },
-          {
-            "node": "df66cb78-f13e-4ef9-9693-ed1c36dba155",
-            "port": "output"
-          },
-          {
-            "node": "797d8fe8-fa9a-48cd-a33c-2d5d430081c3",
-            "port": "output"
-          },
-          {
-            "node": "ef3a122c-69b3-427a-83a4-beed1a26b44c",
-            "port": "output"
-          },
-          {
-            "node": "df8d65c0-1e92-41a2-b167-5a7807578461",
-            "port": "output"
-          },
-          {
-            "node": "8ec8f6c8-0b84-4bb8-b368-e70468c154ce",
-            "port": "output"
-          },
-          {
-            "node": "8ea0c082-1510-450b-bc6a-b3d5882cbda4",
-            "port": "output"
-          },
-          {
-            "node": "e8b6046f-c87c-492e-a625-e514ebfdb37c",
-            "port": "output"
+          "8603e57c-9089-461f-a2ef-db84620aaf00": {
+            "Integer": 32
           }
-        ]
-      },
-      "node_type": "Weights",
-      "params": {
-        "depth": {
-          "Integer": 32
-        },
-        "weight_decay": {
-          "Decimal": 0.009999999776482582
         }
       },
-      "rank": 30
+      "outgoing_links": {
+        "6643c8cb-5ae0-4d5d-970e-2940c7dd9379": [
+          "a40b14de-c934-464a-bc76-275cbf12819b",
+          "2346d47a-a6f0-4723-8cbc-c37dba877a16"
+        ]
+      }
+    },
+    "209bb5a0-5a55-4256-b929-042d9368f082": {
+      "data": {
+        "node_type": "01a24e67-5182-7680-b024-c9fc0f9a256b",
+        "params": {
+          "48033355-fc24-4fb6-b794-178819c0acfe": {
+            "Decimal": 0.009999999776482582
+          },
+          "8603e57c-9089-461f-a2ef-db84620aaf00": {
+            "Integer": 2
+          }
+        }
+      },
+      "outgoing_links": {
+        "6643c8cb-5ae0-4d5d-970e-2940c7dd9379": [
+          "35c86170-b2e2-4a33-b93a-0fd89d8ba113",
+          "7141749d-ad9b-43ba-937c-b5f5952d4c59"
+        ]
+      }
+    },
+    "279806c4-36c5-41e9-91c6-37f591acf733": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "fractal_dimension_worst"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e055c"
+        ]
+      }
+    },
+    "35c86170-b2e2-4a33-b93a-0fd89d8ba113": {
+      "data": {
+        "node_type": "01a24e66-6552-71ee-b803-ce735b0f63b4",
+        "params": {
+          "149d22d7-fbfc-4ff3-9ce1-e4989e2d9b68": {
+            "Enum": "diagnosis"
+          },
+          "32338875-5262-4d81-af05-ce9951e37544": {
+            "Enum": "Enum"
+          }
+        }
+      },
+      "outgoing_links": {}
+    },
+    "37a26ad2-e41d-4537-a4fd-bfab2f709ba6": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "symmetry_mean"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e0566"
+        ]
+      }
+    },
+    "3ba4fc5f-cdf3-400c-920c-14a15734ac3b": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "concave points_se"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e0555"
+        ]
+      }
+    },
+    "3c7fa5b8-0055-4597-9d17-61a6579c8cf7": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "symmetry_worst"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e0568"
+        ]
+      }
+    },
+    "3ed72a19-01fa-47c8-9855-806666cf2e0b": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "radius_mean"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e0560"
+        ]
+      }
+    },
+    "401e3c1f-c05a-4d68-ad82-2f7ef474c37e": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "radius_se"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e0561"
+        ]
+      }
+    },
+    "4fcb97f6-392d-41ce-a24b-b6c473e8dfc5": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "fractal_dimension_mean"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e055a"
+        ]
+      }
+    },
+    "56f93a6a-75dc-4c7f-a428-3a2ab68d73cf": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "texture_se"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e056a"
+        ]
+      }
+    },
+    "6d279984-602e-488a-92ba-708084c2f371": {
+      "data": {
+        "node_type": "dbd09c06-813e-4a66-9d96-0ec64ccf1893",
+        "params": {
+          "56040062-28bc-45f5-b725-0dde9dcb01a4": {
+            "Integer": 30
+          }
+        }
+      },
+      "outgoing_links": {
+        "5e88a923-e8a5-47ba-a6b3-7e2535d9184f": [
+          "1d9a74f0-fe1d-4f22-ac9f-2a32cc4f8e06",
+          "0472c1e5-3cf7-4e0b-b131-f138de90da2a"
+        ]
+      }
+    },
+    "709b28c2-9b27-4e60-b9ca-7488a71edaab": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "texture_mean"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e0569"
+        ]
+      }
+    },
+    "79ffbd71-6363-4dfa-946f-f036f3845407": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "perimeter_mean"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e055d"
+        ]
+      }
+    },
+    "8fb2fe09-5fea-4071-9d47-5885102f7390": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "texture_worst"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e056b"
+        ]
+      }
+    },
+    "946f60a8-0790-4d56-a19f-b60f9130d719": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "perimeter_se"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e055e"
+        ]
+      }
+    },
+    "971b3c31-8b0c-46f3-b85a-e9010f281e49": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "area_worst"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e0550"
+        ]
+      }
+    },
+    "9806fb7f-7c8b-464b-96a6-5b3d489761bc": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "radius_worst"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e0562"
+        ]
+      }
+    },
+    "9c58a480-33d9-43ef-99b8-68ebfa800003": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "compactness_worst"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e0553"
+        ]
+      }
+    },
+    "a40b14de-c934-464a-bc76-275cbf12819b": {
+      "data": {
+        "node_type": "01a24e67-0e46-72db-b454-116e7187b938",
+        "params": {}
+      },
+      "outgoing_links": {
+        "99acdbbf-e36d-4748-8dcb-f4ec2f4ef7c6": [
+          "209bb5a0-5a55-4256-b929-042d9368f082",
+          "0472c1e5-3cf7-4e0b-b131-f138de90da2a"
+        ]
+      }
+    },
+    "afe77a6d-6790-47f0-9019-438ceb6eb9cf": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "compactness_mean"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e0551"
+        ]
+      }
+    },
+    "b34bdb4c-08f7-477c-ab91-98d5a6033244": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "fractal_dimension_se"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e055b"
+        ]
+      }
+    },
+    "ba67fc5e-e18d-403f-bc39-c28890ca3ba1": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "smoothness_se"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e0564"
+        ]
+      }
+    },
+    "c396d70c-fad9-4ec7-9783-69b18014a261": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "smoothness_mean"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e0563"
+        ]
+      }
+    },
+    "c7fef88e-4071-4b13-8d19-add3c3e04c4a": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "area_se"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e054f"
+        ]
+      }
+    },
+    "d8682ca5-5ad7-464d-b76a-5debff40911d": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "perimeter_worst"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e055f"
+        ]
+      }
+    },
+    "dc38d161-cd15-4988-84fb-7a84e780242d": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "area_mean"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e054e"
+        ]
+      }
+    },
+    "dfaf21d3-618b-44f0-8724-4a5f7128dce9": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "smoothness_worst"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e0565"
+        ]
+      }
+    },
+    "e10b280c-335f-427c-9212-373e32f85f3b": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "concavity_mean"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e0557"
+        ]
+      }
+    },
+    "ec591139-a24e-456d-be12-40510e34935c": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "symmetry_se"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e0567"
+        ]
+      }
+    },
+    "f6d2316c-6cf5-4b64-9b28-e4de9d1daeb8": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "concavity_se"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e0558"
+        ]
+      }
+    },
+    "fefb8a6d-01d4-4632-91a2-8d8f5c5a6999": {
+      "data": {
+        "node_type": "01a24e60-5705-733d-846f-b850bc94b297",
+        "params": {
+          "88a05e95-c53c-4cd8-bb19-6a2df37cfc4d": {
+            "Enum": "concave points_mean"
+          },
+          "9aeb53c4-d57c-4fd2-a5fd-a3818fa81f20": {
+            "Enum": "Decimal"
+          }
+        }
+      },
+      "outgoing_links": {
+        "e2cedb78-017b-426e-a4e3-5c851472cc1d": [
+          "6d279984-602e-488a-92ba-708084c2f371",
+          "237868f0-dc98-49d4-b18f-0dee542e0554"
+        ]
+      }
     }
-  },
-  "version": 2
+  }
 }
