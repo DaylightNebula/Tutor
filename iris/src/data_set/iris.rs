@@ -1,35 +1,4 @@
-use serde::Deserialize;
-use tutor_core::{
-    data::{DataSheet, DataType, Role, Schema}, designer::ModelDesigner, hgface::{self, HGDataSet, HGValidationRules}, layers::{input_schema::InputSchema, output_schema::OutputSchema, weights::Weights}, model::Model
-};
-
-#[derive(Debug, Deserialize)]
-pub struct Flower {
-    #[serde(rename = "SepalLengthCm")]
-    pub s_length: f32,
-    #[serde(rename = "SepalWidthCm")]
-    pub s_width: f32,
-    #[serde(rename = "PetalLengthCm")]
-    pub p_length: f32,
-    #[serde(rename = "PetalWidthCm")]
-    pub p_width: f32,
-    #[serde(rename = "Species")]
-    pub species: Species
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-#[repr(usize)]
-pub enum Species {
-    Setosa = 0,
-    Versicolor = 1,
-    Virginica = 2
-}
-
-impl Flower {
-    pub fn features(&self) -> [f32; 4] {
-        [self.s_length, self.s_width, self.p_length, self.p_width]
-    }
-}
+use tutor_core::{data::{DataSheet, DataType, Role, Schema}, graph::design::DesignGraph, hgface::{self, HGDataSet, HGValidationRules}, nodes::{combine::Combine, inputs::Input, outputs::Output, weights::Weights}};
 
 pub(crate) fn schema() -> Schema {
     let mut schema = Schema::new();
@@ -38,7 +7,7 @@ pub(crate) fn schema() -> Schema {
     schema.push("PetalLengthCm", Role::Input, DataType::Decimal);
     schema.push("PetalWidthCm", Role::Input, DataType::Decimal);
     schema.push("Species", Role::Output, DataType::Enum);
-    return schema;
+    schema
 }
 
 pub(crate) async fn load_data() -> anyhow::Result<(DataSheet, DataSheet)> {
@@ -52,9 +21,24 @@ pub(crate) async fn load_data() -> anyhow::Result<(DataSheet, DataSheet)> {
     hgface::load_data_set(data_set).await
 }
 
-pub(crate) fn design_model(num_outputs: usize) -> anyhow::Result<ModelDesigner> {
-    Model::designer()
-        .add_layer(InputSchema::new())?
-        .add_layer(Weights::random(num_outputs, 1e-2))?
-        .add_layer(OutputSchema::new())
+/// Builds an untrained graph with a single weights layer from the measurements to the species
+/// scores.
+pub(crate) fn design_model() -> anyhow::Result<DesignGraph> {
+    let mut graph = DesignGraph::default();
+    let mut inputs = Vec::with_capacity(4);
+
+    for column in ["PetalLengthCm", "PetalWidthCm", "SepalLengthCm", "SepalWidthCm"] {
+        let input = graph.add(Input::new(column.to_string(), DataType::Decimal))?;
+        inputs.push(input);
+    }
+
+    let input_ids = inputs.iter()
+        .map(|a| (*a, Input::output()))
+        .collect::<Vec<_>>();
+
+    let combiner = graph.add(Combine::new(&input_ids))?;
+    let weights = graph.add(Weights::new(3, 1e-2, (combiner, Combine::output())))?;
+    let _output = graph.add(Output::new("Species".to_string(), DataType::Enum, (weights, Weights::output())))?;
+
+    Ok(graph)
 }

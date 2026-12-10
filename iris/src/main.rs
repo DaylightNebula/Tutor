@@ -2,10 +2,12 @@ use std::time::Instant;
 
 use anyhow::Context;
 use clap::{Parser, ValueEnum};
-use tutor_core::{designer::ModelDesigner, model::Model};
+use tutor_core::graph::model::ModelGraph;
 
-use crate::data_set::DataSet;
+use crate::data_set::{DataSet, train_to_plateau};
 
+#[cfg(test)]
+mod comparison;
 pub mod data_set;
 mod execute_app;
 
@@ -23,7 +25,8 @@ pub struct Args {
 #[derive(Clone, Copy, ValueEnum, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Mode {
     Train,
-    Execute
+    Execute,
+    Design
 }
 
 #[tokio::main]
@@ -34,17 +37,21 @@ async fn main() -> anyhow::Result<()> {
 
     match args.mode {
         Mode::Train => {
-            // setup a model fitted to the training rows and a learning rate
+            // design a graph, then convert it into a model fitted to the training rows
             let design = args
                 .data_set
-                .design_model(&train)?;
-            let design_str = design.serialize()?;
-            let mut model = ModelDesigner::deserialize(&design_str)?
-                .build(&train)
-                .context("failed to build the model design")?;
-            model.train_until_stop_improvement(&train, 0.05, 32, 1e-4, 50)?;
-            let test_len = test.iter().count();
+                .design_model()?;
+            let mut model = ModelGraph::from_design_graph(&design, &train)
+                .context("failed to convert the graph design")?;
 
+            let start_time = Instant::now();
+            let (epochs, best_loss) = train_to_plateau(&mut model, &train, 0.05, 32, 1e-4, 50)?;
+            println!(
+                "Stopped at epoch {epochs}: loss plateaued at {best_loss:.4}, training took {} ms",
+                start_time.elapsed().as_millis()
+            );
+
+            let test_len = test.iter().count();
             let start_time = Instant::now();
             let evaluation = model.evaluate(&test)?;
             let duration = start_time.elapsed();
@@ -58,18 +65,33 @@ async fn main() -> anyhow::Result<()> {
 
             // save the trained model, skipped when no path is given such as for test runs
             if let Some(model_path) = args.model {
-                let binary_model = postcard::to_allocvec(&model)?;
-                std::fs::write(&model_path, binary_model)
+                std::fs::write(&model_path, serde_json::to_string(&model)?)
                     .with_context(|| format!("failed to write model to {model_path}"))?;
             }
+        },
+        Mode::Design => {
+            // write the untrained design for the model editor, by default into the editor's designs
+            let path = match args.model {
+                Some(path) => path,
+                None => {
+                    let name = args.data_set
+                        .to_possible_value()
+                        .context("the data set has no name")?;
+                    format!("../editor/designs/{}.tutordesign", name.get_name())
+                }
+            };
+            std::fs::write(&path, args.data_set.design_file()?)
+                .with_context(|| format!("failed to write the design to {path}"))?;
+            println!("Wrote {path}");
         },
         Mode::Execute => {
             let model_path = args
                 .model
                 .context("--model is required to execute a saved model")?;
-            let binary_model = std::fs::read(&model_path)
+            let saved_model = std::fs::read_to_string(&model_path)
                 .with_context(|| format!("failed to read model from {model_path}"))?;
-            let model: Model = postcard::from_bytes(&binary_model)?;
+            let model: ModelGraph = serde_json::from_str(&saved_model)
+                .with_context(|| format!("failed to load the graph model in {model_path}"))?;
 
             train.merge(test)?;
             let data_len = train.iter().count();

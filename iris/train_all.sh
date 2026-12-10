@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Trains a model for every data set in the `DataSet` enum and saves each one to
-# `models/<data-set>-1.tutor`, overwriting any existing file of the same name.
+# `models/<data-set>-1.tutorgraph`, overwriting any existing file of the same name.
 #
 # Usage: ./train_all.sh   (from any directory)
 set -euo pipefail
 
-# run from the iris crate so the csv data files resolve
+# run from the iris-graphs crate so the hugging face cache resolves
 cd "$(dirname "$0")"
 mkdir -p models
 
