@@ -49,7 +49,7 @@ async fn both_models(data_set: DataSet) -> anyhow::Result<(DataSheet, DataSheet,
         .sum();
 
     let layers = layer_design(data_set, num_outputs)?.build(&train)?;
-    let graph = ModelGraph::from_design_graph(&data_set.design_model(&train)?, &train)?;
+    let graph = ModelGraph::from_design_graph(&data_set.design_model()?, &train)?;
     Ok((train, test, layers, graph))
 }
 
@@ -66,16 +66,16 @@ fn copy_weights(layers: &Model, graph: &ModelGraph) -> anyhow::Result<ModelGraph
         }
     }
 
-    // walk the saved graph from its combine node along the chain, collecting weights nodes
+    // walk the saved graph from an input node along the chain, collecting weights nodes
     let mut saved = serde_json::to_value(graph)?;
     let nodes = saved["nodes"]
         .as_object()
         .context("saved graphs have a node map")?;
     let mut current = nodes
         .iter()
-        .find(|(_, node)| node["data"]["type"] == "Combine")
+        .find(|(_, node)| node["data"]["type"] == "InputColumn")
         .map(|(id, _)| id.clone())
-        .context("the graph has no combine node")?;
+        .context("the graph has no input node")?;
     let mut graph_weights = Vec::new();
     loop {
         let links = nodes[&current]["outgoing_links"]

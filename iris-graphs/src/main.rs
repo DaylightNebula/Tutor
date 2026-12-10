@@ -40,7 +40,7 @@ async fn main() -> anyhow::Result<()> {
             // design a graph, then convert it into a model fitted to the training rows
             let design = args
                 .data_set
-                .design_model(&train)?;
+                .design_model()?;
             let mut model = ModelGraph::from_design_graph(&design, &train)
                 .context("failed to convert the graph design")?;
 
@@ -80,7 +80,7 @@ async fn main() -> anyhow::Result<()> {
                     format!("../editor/designs/{}.tutordesign", name.get_name())
                 }
             };
-            std::fs::write(&path, args.data_set.design_file(&train)?)
+            std::fs::write(&path, args.data_set.design_file()?)
                 .with_context(|| format!("failed to write the design to {path}"))?;
             println!("Wrote {path}");
         },

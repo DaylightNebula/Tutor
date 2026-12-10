@@ -28,7 +28,7 @@ fi
 failed=()
 for data_set in $data_sets; do
     echo "=== training $data_set ==="
-    if ! cargo run -q --release -- --mode train --data-set "$data_set" --model "models/$data_set-1.tutorgraph"; then
+    if ! cargo run -q --release -- --mode train --data-set "$data_set" --model "models/$data_set-1.tutor"; then
         failed+=("$data_set")
     fi
 done

@@ -1,10 +1,9 @@
 use tutor_core::{
     data::{DataSheet, DataType, Role, Schema},
     graph::design::DesignGraph,
-    hgface::{self, HGDataSet, HGValidationRules}
+    hgface::{self, HGDataSet, HGValidationRules},
+    nodes::{combine::Combine, inputs::Input, outputs::Output, weights::Weights, zero_neg::ZeroNegative}
 };
-
-use crate::data_set::Chain;
 
 /// The columns of the breast cancer data sheet: every measurement as a decimal input, and the
 /// `diagnosis` code as an enum output.
@@ -58,9 +57,34 @@ pub(crate) async fn load_data() -> anyhow::Result<(DataSheet, DataSheet)> {
 }
 
 /// Builds an untrained graph with a single 32 wide ReLU hidden layer.
-pub(crate) fn design_model(chain: Chain) -> anyhow::Result<DesignGraph> {
-    chain
-        .weights(32, 1e-2)?
-        .relu()?
-        .finish(1e-2)
+pub(crate) fn design_model() -> anyhow::Result<DesignGraph> {
+    let mut graph = DesignGraph::default();
+
+    // inputs are combined in column index order, which sorts columns by name
+    let columns = [
+        "area_mean", "area_se", "area_worst",
+        "compactness_mean", "compactness_se", "compactness_worst",
+        "concave points_mean", "concave points_se", "concave points_worst",
+        "concavity_mean", "concavity_se", "concavity_worst",
+        "fractal_dimension_mean", "fractal_dimension_se", "fractal_dimension_worst",
+        "perimeter_mean", "perimeter_se", "perimeter_worst",
+        "radius_mean", "radius_se", "radius_worst",
+        "smoothness_mean", "smoothness_se", "smoothness_worst",
+        "symmetry_mean", "symmetry_se", "symmetry_worst",
+        "texture_mean", "texture_se", "texture_worst"
+    ];
+    let mut inputs = Vec::with_capacity(columns.len());
+    for column in columns {
+        let input = graph.add(Input::new(column.to_string(), DataType::Decimal))?;
+        inputs.push((input, Input::output()));
+    }
+    let combiner = graph.add(Combine::new(&inputs))?;
+
+    // one hidden layer, then one score per diagnosis
+    let hidden = graph.add(Weights::new(32, 1e-2, (combiner, Combine::output())))?;
+    let relu = graph.add(ZeroNegative::new((hidden, Weights::output())))?;
+    let scores = graph.add(Weights::new(2, 1e-2, (relu, ZeroNegative::output())))?;
+    graph.add(Output::new("diagnosis".to_string(), DataType::Enum, (scores, Weights::output())))?;
+
+    Ok(graph)
 }
