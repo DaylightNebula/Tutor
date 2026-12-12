@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use uuid::{Uuid, uuid};
 
 use crate::{
-    data::{DataSheet, DataStorage, DataType}, graph::{GraphNodeType, GraphNodeTypeId}, nodes::{
+    data::{DEFAULT_MAX_LEN, DataSheet, DataStorage, DataType}, graph::{GraphNodeType, GraphNodeTypeId}, nodes::{
         AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeBuilder, ModelNodeDesign, Parameter, registry::NodeType
     }
 };
@@ -19,11 +19,13 @@ const DATA_TYPE_PARAM_BASE: Uuid  = uuid!("1a792aba-0312-4ce1-95bd-fc31866303dc"
 const INPUT: Uuid             = uuid!("433e4c8c-0353-4792-b08c-1748ba8a56a7");
 const COUNT_PARAM: Uuid       = uuid!("82bc1946-818c-46f7-978a-0790b3ff40d5");
 
-const DATA_TYPES: [(DataType, &str); 4] = [
+const DATA_TYPES: [(DataType, &str); 6] = [
     (DataType::Decimal, "Decimal"),
     (DataType::Integer, "Integer"),
     (DataType::Enum, "Enum"),
-    (DataType::ColorHex, "ColorHex")
+    (DataType::ColorHex, "ColorHex"),
+    (DataType::Image, "Image"),
+    (DataType::Text, "Text")
 ];
 
 /// Builds a [`SplitterNode`] cutting its input into one slice per output column.
@@ -55,24 +57,14 @@ impl ModelNodeBuilder for Splitter {
     ) -> anyhow::Result<Box<dyn ModelNode>> {
         anyhow::ensure!(!self.outputs.is_empty(), "Outputs must be 1 or greater");
 
-        // size every output by its data type, counting enum options from the sample data
+        // size every output by its data type, fitting enums and images to the sample data
         let mut widths = Vec::with_capacity(self.outputs.len());
         for (column, data_type) in &self.outputs {
             let width = match data_type {
                 DataType::Decimal | DataType::Integer => 1,
                 DataType::ColorHex => 4,
-                DataType::Enum => {
-                    let column_idx = sample_data
-                        .column_idx(column.clone())
-                        .with_context(|| format!("Failed to find column \"{column}\" for splitter output"))?;
-                    let values: Vec<DataStorage> = sample_data
-                        .iter()
-                        .map(|row| row[column_idx].clone())
-                        .collect();
-                    DataType::Enum
-                        .input_converter(&values)?
-                        .num_weights()
-                }
+                DataType::Text => 2 * DEFAULT_MAX_LEN,
+                DataType::Enum | DataType::Image => fitted_width(sample_data, column, *data_type)?
             };
             widths.push(width);
         }
@@ -85,8 +77,9 @@ impl ModelNodeBuilder for Splitter {
 }
 
 /// Cuts its input port into consecutive slices, one per output port, each as wide as its data
-/// type encodes to: 1 for numbers, 4 for colors, and one per option for enums, counted from the
-/// output's column in the sample data.
+/// type encodes to: 1 for numbers, 4 for colors, twice the default max length for text, and for
+/// enums and images, whatever their converter takes once fitted to the output's column in the
+/// sample data.
 ///
 /// Fields:
 /// * widths: The width of every output port, in output port order.
@@ -96,21 +89,6 @@ pub struct SplitterNode {
 }
 
 inventory::submit! { NodeType::of::<SplitterNode>(ID, "Splitter") }
-
-/// The ID of output port `index`, counting from 0.
-pub fn output_port(index: usize) -> Uuid {
-    Uuid::new_v5(&OUTPUT_BASE, &index.to_le_bytes())
-}
-
-/// The param naming the column output `index` is for, used to count an enum's options.
-pub fn column_param(index: usize) -> Uuid {
-    Uuid::new_v5(&COLUMN_PARAM_BASE, &index.to_le_bytes())
-}
-
-/// The param naming the data type of output `index`, see `input_cell::DATA_TYPES`.
-pub fn data_type_param(index: usize) -> Uuid {
-    Uuid::new_v5(&DATA_TYPE_PARAM_BASE, &index.to_le_bytes())
-}
 
 impl GraphNodeType for SplitterNode {
     fn type_id() -> Uuid { ID }
@@ -146,8 +124,8 @@ impl ModelNodeDesign for SplitterNode {
         Ok([(INPUT, AvailableInput::new("Input".to_string(), InputSize::Inherited))].into_iter().collect())
     }
 
-    /// `count` output ports sized by their data type.  Enum outputs are 0 here, their option
-    /// count is only known from the sample data once the node is created.
+    /// `count` output ports sized by their data type.  Enum and image outputs are 0 here, their
+    /// widths are only known from the sample data once the node is created.
     fn outputs(params: &HashMap<Uuid, DataStorage>, _prev_layer_sizes: &HashMap<Uuid, usize>) -> anyhow::Result<HashMap<Uuid, AvailableOutput>> {
         let DataStorage::Integer(count) = params.get(&COUNT_PARAM).context("Missing outputs param")?
             else { anyhow::bail!("Outputs parameter invalid type") };
@@ -155,22 +133,19 @@ impl ModelNodeDesign for SplitterNode {
 
         let mut outputs = HashMap::default();
         for index in 0 .. *count as usize {
-            let DataStorage::Enum(type_name) = params.get(&data_type_param(index))
-                .with_context(|| format!("Missing data type of output {}", index + 1))?
-                else { anyhow::bail!("Data type of output {} must be a data type name", index + 1) };
-            let width = match DATA_TYPES.iter().find(|(_, name)| name == type_name) {
-                Some((DataType::Decimal | DataType::Integer, _)) => 1,
-                Some((DataType::ColorHex, _)) => 4,
-                Some((DataType::Enum, _)) => 0,
-                None => anyhow::bail!("\"{type_name}\" is not a data type")
+            let width = match output_data_type(params, index)? {
+                DataType::Decimal | DataType::Integer => 1,
+                DataType::ColorHex => 4,
+                DataType::Text => 2 * DEFAULT_MAX_LEN,
+                DataType::Enum | DataType::Image => 0
             };
             outputs.insert(output_port(index), AvailableOutput::new(format!("Output {}", index + 1), width));
         }
         Ok(outputs)
     }
 
-    /// Sizes every output, counting enum options from the output's column of `sample_data`, and
-    /// checks the outputs cover the input port exactly.
+    /// Sizes every output, fitting enum and image outputs to the output's column of
+    /// `sample_data`, and checks the outputs cover the input port exactly.
     fn new(sample_data: &DataSheet, params: &HashMap<Uuid, DataStorage>, prev_layer_sizes: &HashMap<Uuid, usize>) -> anyhow::Result<Self> {
         let outputs = Self::outputs(params, prev_layer_sizes)?;
 
@@ -178,20 +153,12 @@ impl ModelNodeDesign for SplitterNode {
         for index in 0 .. outputs.len() {
             let width = match outputs[&output_port(index)].size() {
 
-                // count the options of the output's column
+                // fit the output's data type to its column
                 0 => {
                     let DataStorage::Enum(column) = params.get(&column_param(index))
-                        .with_context(|| format!("Missing column of enum output {}", index + 1))?
+                        .with_context(|| format!("Missing column of output {}", index + 1))?
                         else { anyhow::bail!("Column of output {} must be a column name", index + 1) };
-                    let column_idx = sample_data.column_idx(column)
-                        .with_context(|| format!("Failed to find column \"{column}\" for splitter output"))?;
-                    let values: Vec<DataStorage> = sample_data
-                        .iter()
-                        .map(|row| row[column_idx].clone())
-                        .collect();
-                    DataType::Enum
-                        .input_converter(&values)?
-                        .num_weights()
+                    fitted_width(sample_data, column, output_data_type(params, index)?)?
                 }
                 width => *width
             };
@@ -245,4 +212,46 @@ impl ModelNode for SplitterNode {
     fn clone_box(&self) -> Box<dyn ModelNode> {
         Box::new(self.clone())
     }
+}
+
+/// The ID of output port `index`, counting from 0.
+pub fn output_port(index: usize) -> Uuid {
+    Uuid::new_v5(&OUTPUT_BASE, &index.to_le_bytes())
+}
+
+/// The param naming the column output `index` is for, used to size enum and image outputs.
+pub fn column_param(index: usize) -> Uuid {
+    Uuid::new_v5(&COLUMN_PARAM_BASE, &index.to_le_bytes())
+}
+
+/// The param naming the data type of output `index`, see `input_cell::DATA_TYPES`.
+pub fn data_type_param(index: usize) -> Uuid {
+    Uuid::new_v5(&DATA_TYPE_PARAM_BASE, &index.to_le_bytes())
+}
+
+/// The data type of output `index`, read from its data type param.
+fn output_data_type(params: &HashMap<Uuid, DataStorage>, index: usize) -> anyhow::Result<DataType> {
+    let DataStorage::Enum(type_name) = params.get(&data_type_param(index))
+        .with_context(|| format!("Missing data type of output {}", index + 1))?
+        else { anyhow::bail!("Data type of output {} must be a data type name", index + 1) };
+    DATA_TYPES
+        .iter()
+        .find(|(_, name)| name == type_name)
+        .map(|(data_type, _)| *data_type)
+        .with_context(|| format!("\"{type_name}\" is not a data type"))
+}
+
+/// The width a `data_type` converter takes once fitted to `column` of `sample_data`, such as an
+/// enum's option count or an image's channel count.
+fn fitted_width(sample_data: &DataSheet, column: &str, data_type: DataType) -> anyhow::Result<usize> {
+    let column_idx = sample_data
+        .column_idx(column)
+        .with_context(|| format!("Failed to find column \"{column}\" for splitter output"))?;
+    let values: Vec<DataStorage> = sample_data
+        .iter()
+        .map(|row| row[column_idx].clone())
+        .collect();
+    Ok(data_type
+        .input_converter(&values)?
+        .num_weights())
 }

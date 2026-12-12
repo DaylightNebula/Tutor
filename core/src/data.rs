@@ -1,9 +1,14 @@
 use std::collections::{LinkedList, hash_map::Iter};
 
-use ahash::AHashMap;
+use ahash::{AHashMap, HashMap};
 use anyhow::Context;
 use getset::Getters;
 use serde::{Deserialize, Serialize};
+
+pub const PAD_ID: u32 = 0;
+pub const UNK_ID: u32 = 1;
+pub const DEFAULT_VOCAB_SIZE: usize = 20_000;
+pub const DEFAULT_MAX_LEN: usize = 256;
 
 /// All possible data types we can take as inputs or outputs to statistical models.
 ///
@@ -12,20 +17,25 @@ use serde::{Deserialize, Serialize};
 /// * Integer: A whole number, stored as an `i32`.
 /// * Enum: One option out of a fixed set of text options.
 /// * ColorHex: An RGBA color, written as `#RRGGBB` or `#RRGGBBAA` hex text.
+/// * Image: A grid of RGBA pixels, written as `WIDTHxHEIGHT:` followed by every pixel's hex
+///   color, row by row.
+/// * Text: Free text such as a review, split into word tokens when encoded.
 #[derive(Default, Debug, Clone, Copy, Hash, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum DataType {
     #[default]
     Decimal,
     Integer,
     Enum,
-    ColorHex
+    ColorHex,
+    Image,
+    Text
 }
 
 impl DataType {
     /// Converts some text into a stored value of this data type.
     ///
-    /// Decimal and integer text is parsed into a number, enum text is stored as is, and color
-    /// text is parsed from hex.
+    /// Decimal and integer text is parsed into a number, enum and free text is stored as is,
+    /// color text is parsed from hex, and image text is parsed from its size and pixel colors.
     ///
     /// # Parameters
     /// * str: The text to convert, such as one csv field.
@@ -33,12 +43,15 @@ impl DataType {
     /// # Errors
     /// * The text is not a valid number for a decimal or integer data type.
     /// * The text is not a valid hex color for a color data type.
+    /// * The text is not a valid `WIDTHxHEIGHT:` pixel list for an image data type.
     pub fn store(&self, str: String) -> anyhow::Result<DataStorage> {
         Ok(match self {
             Self::Decimal => DataStorage::Decimal(str.parse()?),
             Self::Integer => DataStorage::Integer(str.parse()?),
             Self::Enum => DataStorage::Enum(str),
-            Self::ColorHex => parse_hex_color(&str)?
+            Self::ColorHex => parse_hex_color(&str)?,
+            Self::Image => parse_image(&str)?,
+            Self::Text => DataStorage::Text(str)
         })
     }
 
@@ -46,7 +59,9 @@ impl DataType {
     /// some sample data.
     ///
     /// Decimal and integer converters learn the mean and standard deviation of the sample, and
-    /// enum converters learn the sorted, distinct options found in it.
+    /// enum converters learn the sorted, distinct options found in it.  Image converters learn the
+    /// size every image shares.  Text converters learn the `DEFAULT_VOCAB_SIZE` most common
+    /// tokens and cut or pad to `DEFAULT_MAX_LEN`; use `text_converter` to pick those settings.
     ///
     /// # Parameters
     /// * sample_data: Values of this data type to fit the converter to, usually every value of
@@ -55,6 +70,7 @@ impl DataType {
     /// # Errors
     /// * `sample_data` is empty.
     /// * A value in `sample_data` is not stored as this data type.
+    /// * Images in `sample_data` are not all the same size.
     pub fn input_converter(&self, sample_data: &[DataStorage]) -> anyhow::Result<DataConverter> {
         anyhow::ensure!(!sample_data.is_empty(), "no sample data to build an input converter from");
 
@@ -62,7 +78,9 @@ impl DataType {
             Self::Decimal => decimal_converter(sample_data),
             Self::Integer => integer_converter(sample_data),
             Self::Enum => enum_converter(sample_data),
-            Self::ColorHex => color_converter(sample_data)
+            Self::ColorHex => color_converter(sample_data),
+            Self::Image => image_converter(sample_data),
+            Self::Text => text_converter(sample_data, DEFAULT_VOCAB_SIZE, DEFAULT_MAX_LEN)
         }
     }
 }
@@ -74,12 +92,16 @@ impl DataType {
 /// * Integer: A whole number.
 /// * Enum: The text of one enum option.
 /// * ColorHex: An RGBA color, every channel from 0 to 1.
-#[derive(Debug, Clone, PartialEq, PartialOrd, Serialize, Deserialize)]
+/// * Image: `width * height` RGBA pixels, row by row, every channel from 0 to 1.
+/// * Text: The raw text, cleaned and split into tokens only when it is encoded.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum DataStorage {
     Decimal(f32),
     Integer(i32),
     Enum(String),
-    ColorHex { r: f32, g: f32, b: f32, a: f32 }
+    ColorHex { r: f32, g: f32, b: f32, a: f32 },
+    Image { pixels: Vec<[f32; 4]>, width: usize, height: usize },
+    Text(String)
 }
 
 /// Converts values of one data sheet column to and from the `f32` weights a model works with.
@@ -91,30 +113,43 @@ pub enum DataStorage {
 /// * Enum: One-hot encodes an option as one weight per entry of `options`, 1 for the matching
 ///   option and 0 for every other.
 /// * ColorHex: Passes a color through as its four channels, red, green, blue, then alpha.
+/// * Image: Passes every pixel of a `width` by `height` image through as its four channels,
+///   pixel by pixel, row by row.  Takes `width * height * 4` weights.
+/// * Text: Maps each token to its ID in `vocab`, `UNK_ID` if it is not there, keeps both ends
+///   of texts longer than `max_len` tokens and pads shorter ones with `PAD_ID`, then appends a
+///   mask of 1 for every real token and 0 for every pad.  Takes `2 * max_len` weights, the IDs
+///   then the mask.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum DataConverter {
     Decimal { mean: f32, standard_deviation: f32 },
     Integer { mean: f32, standard_deviation: f32 },
     Enum { options: Vec<String> },
-    ColorHex
+    ColorHex,
+    Image { width: usize, height: usize },
+    Text { vocab: HashMap<String, u32>, max_len: usize }
 }
 
 impl DataConverter {
     /// The number of weights one value takes up once encoded: 1 for numeric converters, one per
-    /// option for enum converters, and 4 for color converters.
+    /// option for enum converters, 4 for color converters, 4 per pixel for image converters, and
+    /// twice the max length for text converters.
     pub fn num_weights(&self) -> usize {
         match self {
             Self::Decimal { .. } => 1,
             Self::Integer { .. } => 1,
             Self::Enum { options } => options.len(),
-            Self::ColorHex => 4
+            Self::ColorHex => 4,
+            Self::Image { width, height } => width * height * 4,
+            Self::Text { max_len, .. } => 2 * max_len
         }
     }
 
     /// Appends the model weights for one value to `out`.
     ///
-    /// Numeric values are normalized with the converter's mean and standard deviation, and enum
-    /// values are one-hot encoded.  `num_weights` weights are appended in total.
+    /// Numeric values are normalized with the converter's mean and standard deviation, enum
+    /// values are one-hot encoded, colors and images pass their channels through, and text is
+    /// written as token IDs followed by a padding mask.  `num_weights` weights are appended in
+    /// total.
     ///
     /// # Parameters
     /// * value: The value to encode.
@@ -123,6 +158,7 @@ impl DataConverter {
     /// # Errors
     /// * `value` is not stored as the data type this converter was made for.
     /// * `value` is an enum option this converter does not know.
+    /// * `value` is an image of a different size than this converter's.
     pub fn encode(&self, value: &DataStorage, out: &mut Vec<f32>) -> anyhow::Result<()> {
         match (self, value) {
             (Self::Decimal { mean, standard_deviation }, DataStorage::Decimal(v)) => {
@@ -138,6 +174,38 @@ impl DataConverter {
             (Self::ColorHex, DataStorage::ColorHex { r, g, b, a }) => {
                 out.extend([r, g, b, a]);
             },
+            (Self::Image { width, height }, DataStorage::Image { pixels, width: w, height: h }) => {
+                anyhow::ensure!(
+                    (w, h) == (width, height),
+                    "cannot encode a {w}x{h} image with a {width}x{height} image converter"
+                );
+                out.extend(pixels.iter().flatten());
+            },
+            (Self::Text { vocab, max_len }, DataStorage::Text(text)) => {
+                let ids: Vec<u32> = tokenize(text)
+                    .iter()
+                    .map(|token| vocab.get(token).copied().unwrap_or(UNK_ID))
+                    .collect();
+
+                // keep both ends when cutting, since a text's conclusion is often at its end
+                let kept: Vec<u32> = if ids.len() > *max_len {
+                    let head = max_len / 2;
+                    ids[.. head]
+                        .iter()
+                        .chain(&ids[ids.len() - (max_len - head) ..])
+                        .copied()
+                        .collect()
+                } else {
+                    ids
+                };
+
+                // IDs then the mask, both padded out to the max length
+                let real = kept.len();
+                out.extend(kept.iter().map(|&id| id as f32));
+                out.extend(std::iter::repeat_n(PAD_ID as f32, max_len - real));
+                out.extend(std::iter::repeat_n(1.0, real));
+                out.extend(std::iter::repeat_n(0.0, max_len - real));
+            },
             _ => anyhow::bail!("cannot encode {value:?} with a {self:?} converter")
         }
 
@@ -147,7 +215,8 @@ impl DataConverter {
     /// Reads the model weights of one value, as written by `encode`, back into a value.
     ///
     /// Enum weights give their highest scoring option, and numeric weights are scaled back to the
-    /// column's units, with integers rounded to the nearest whole number.
+    /// column's units, with integers rounded to the nearest whole number.  Color and image
+    /// channels are clamped from 0 to 1.
     ///
     /// # Parameters
     /// * encoded: The weights of one value, `num_weights` long.
@@ -155,6 +224,7 @@ impl DataConverter {
     /// # Errors
     /// * `encoded` is not `num_weights` long.
     /// * An enum converter has no options to pick from.
+    /// * This is a text converter, whose weights cannot be turned back into text.
     pub fn decode(&self, encoded: &[f32]) -> anyhow::Result<DataStorage> {
         anyhow::ensure!(
             encoded.len() == self.num_weights(),
@@ -178,25 +248,37 @@ impl DataConverter {
                 g: encoded[1].clamp(0.0, 1.0),
                 b: encoded[2].clamp(0.0, 1.0),
                 a: encoded[3].clamp(0.0, 1.0)
-            })
+            }),
+            Self::Image { width, height } => Ok(DataStorage::Image {
+                pixels: encoded
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|pixel| pixel.map(|channel| channel.clamp(0.0, 1.0)))
+                    .collect(),
+                width: *width,
+                height: *height
+            }),
+            Self::Text { .. } => anyhow::bail!("text cannot be decoded from model weights")
         }
     }
 
     /// Scales a normalized number from `encode` back to the column's units, without rounding.
-    /// Color channels are not normalized, so they are given back unchanged.
+    /// Color and image channels are not normalized, so they are given back unchanged.
     ///
     /// # Parameters
     /// * normalized: A weight as written by `encode` or predicted by a model.
     ///
     /// # Errors
-    /// * This is an enum converter, which has no units to scale to.
+    /// * This is an enum or text converter, which has no units to scale to.
     pub fn denormalize(&self, normalized: f32) -> anyhow::Result<f32> {
         match self {
             Self::Decimal { mean, standard_deviation } | Self::Integer { mean, standard_deviation } => {
                 Ok(normalized * standard_deviation + mean)
             },
-            Self::ColorHex => Ok(normalized),
-            Self::Enum { .. } => anyhow::bail!("{self:?} is not a numeric converter")
+            Self::ColorHex | Self::Image { .. } => Ok(normalized),
+            Self::Enum { .. } => anyhow::bail!("{self:?} is not a numeric converter"),
+            Self::Text { .. } => anyhow::bail!("a text converter is not a numeric converter")
         }
     }
 
@@ -672,6 +754,8 @@ fn storage_matches(data_type: DataType, value: &DataStorage) -> bool {
             | (DataType::Integer, DataStorage::Integer(_))
             | (DataType::Enum, DataStorage::Enum(_))
             | (DataType::ColorHex, DataStorage::ColorHex { .. })
+            | (DataType::Image, DataStorage::Image { .. })
+            | (DataType::Text, DataStorage::Text(_))
     )
 }
 
@@ -680,17 +764,54 @@ fn storage_to_string(value: &DataStorage) -> String {
     match value {
         DataStorage::Decimal(v) => v.to_string(),
         DataStorage::Integer(v) => v.to_string(),
-        DataStorage::Enum(v) => v.clone(),
-        DataStorage::ColorHex { r, g, b, a } => {
-            // alpha is only written when the color is not fully opaque
-            let [r, g, b, a] = [r, g, b, a].map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
-            if a == 255 {
-                format!("#{r:02x}{g:02x}{b:02x}")
-            } else {
-                format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
-            }
+        DataStorage::Enum(v) | DataStorage::Text(v) => v.clone(),
+        DataStorage::ColorHex { r, g, b, a } => color_to_hex(*r, *g, *b, *a),
+        DataStorage::Image { pixels, width, height } => {
+            let pixels: String = pixels
+                .iter()
+                .map(|[r, g, b, a]| color_to_hex(*r, *g, *b, *a))
+                .collect();
+            format!("{width}x{height}:{pixels}")
         }
     }
+}
+
+/// `#RRGGBB` hex text of a color, or `#RRGGBBAA` if it is not fully opaque.
+fn color_to_hex(r: f32, g: f32, b: f32, a: f32) -> String {
+    let [r, g, b, a] = [r, g, b, a].map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
+    if a == 255 {
+        format!("#{r:02x}{g:02x}{b:02x}")
+    } else {
+        format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+    }
+}
+
+/// Parses `WIDTHxHEIGHT:` followed by `width * height` hex colors, row by row, into an image.
+/// Each color is `#RRGGBB` or `#RRGGBBAA` and must start with `#`.
+fn parse_image(text: &str) -> anyhow::Result<DataStorage> {
+    let (size, pixels) = text
+        .trim()
+        .split_once(':')
+        .with_context(|| format!("{text:?} has no WIDTHxHEIGHT: size before its pixels"))?;
+    let (width, height) = size
+        .split_once('x')
+        .with_context(|| format!("{size:?} is not a WIDTHxHEIGHT image size"))?;
+    let (width, height): (usize, usize) = (width.parse()?, height.parse()?);
+
+    // every pixel is the text between two #s
+    let pixels = pixels
+        .split('#')
+        .skip(1)
+        .map(|hex| match parse_hex_color(hex)? {
+            DataStorage::ColorHex { r, g, b, a } => Ok([r, g, b, a]),
+            other => anyhow::bail!("{other:?} is not a color")
+        })
+        .collect::<anyhow::Result<Vec<[f32; 4]>>>()?;
+    anyhow::ensure!(
+        pixels.len() == width * height,
+        "a {width}x{height} image needs {} pixels but got {}", width * height, pixels.len()
+    );
+    Ok(DataStorage::Image { pixels, width, height })
 }
 
 /// Parses `#RRGGBB` or `#RRGGBBAA` hex text, with or without the `#`, into a color.  Colors
@@ -723,6 +844,85 @@ fn color_converter(sample_data: &[DataStorage]) -> anyhow::Result<DataConverter>
         anyhow::bail!("sample value {i} is not a color");
     }
     Ok(DataConverter::ColorHex)
+}
+
+/// Checks that every sample value is an image and that they all share the first one's size,
+/// which the converter learns.
+fn image_converter(sample_data: &[DataStorage]) -> anyhow::Result<DataConverter> {
+    let mut size = None;
+    for (i, value) in sample_data.iter().enumerate() {
+        let DataStorage::Image { width, height, .. } = value else {
+            anyhow::bail!("sample value {i} is not an image")
+        };
+        match size {
+            None => size = Some((*width, *height)),
+            Some((w, h)) => anyhow::ensure!(
+                (w, h) == (*width, *height),
+                "sample value {i} is {width}x{height} but earlier images are {w}x{h}"
+            )
+        }
+    }
+    let (width, height) = size.context("no sample images to learn a size from")?;
+    Ok(DataConverter::Image { width, height })
+}
+
+/// Fits a text converter to the `vocab_size` most common tokens of the sample.
+///
+/// Tokens are split the same way `DataConverter::encode` splits them.  The most frequent token
+/// gets ID 2, the next ID 3, and so on, after `PAD_ID` and `UNK_ID`.  Ties are broken
+/// alphabetically so the same sample always gives the same IDs.  Fit this to the training split
+/// only, so the vocabulary never sees test text.
+///
+/// # Parameters
+/// * sample_data: Text values to count tokens in, usually every value of one data sheet column.
+/// * vocab_size: The most tokens to keep, not counting `<pad>` and `<unk>`.
+/// * max_len: The number of tokens every text is cut or padded to when encoded.
+///
+/// # Errors
+/// * `max_len` is 0.
+/// * A value in `sample_data` is not text.
+pub fn text_converter(
+    sample_data: &[DataStorage],
+    vocab_size: usize,
+    max_len: usize
+) -> anyhow::Result<DataConverter> {
+    anyhow::ensure!(max_len > 0, "a text converter needs a max length above 0");
+
+    // count every token in the sample
+    let mut counts: HashMap<String, usize> = HashMap::default();
+    for (i, value) in sample_data.iter().enumerate() {
+        let DataStorage::Text(text) = value else { anyhow::bail!("sample value {i} is not text") };
+        for token in tokenize(text) {
+            *counts.entry(token).or_default() += 1;
+        }
+    }
+
+    // keep the most frequent tokens, numbered after <pad> and <unk>
+    let mut ranked: Vec<(String, usize)> = counts
+        .into_iter()
+        .collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let vocab = ranked
+        .into_iter()
+        .take(vocab_size)
+        .zip(UNK_ID + 1 ..)
+        .map(|((token, _), id)| (token, id))
+        .collect();
+
+    Ok(DataConverter::Text { vocab, max_len })
+}
+
+/// Cleans text and splits it into lowercase word tokens.  HTML line breaks and punctuation are
+/// dropped, apostrophes inside words are kept so "don't" stays one token, and stopwords are kept
+/// since words like "not" carry the meaning in sentiment.
+fn tokenize(text: &str) -> Vec<String> {
+    text.replace("<br />", " ")
+        .to_lowercase()
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .map(|token| token.trim_matches('\''))
+        .filter(|token| !token.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Fits a decimal converter to the mean and standard deviation of the sample.
