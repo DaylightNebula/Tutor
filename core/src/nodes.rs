@@ -10,9 +10,11 @@ use crate::{data::{DataSheet, DataStorage}, graph::{GraphNodeTypeId, GraphNodeTy
 
 pub mod combine;
 pub mod inputs;
+pub mod mean_pool;
 pub mod outputs;
 pub mod registry;
 pub mod splitter;
+pub mod text_embedding;
 pub mod weights;
 pub mod zero_neg;
 

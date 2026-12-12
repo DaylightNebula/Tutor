@@ -5,11 +5,6 @@ use anyhow::Context;
 use getset::Getters;
 use serde::{Deserialize, Serialize};
 
-pub const PAD_ID: u32 = 0;
-pub const UNK_ID: u32 = 1;
-pub const DEFAULT_VOCAB_SIZE: usize = 20_000;
-pub const DEFAULT_MAX_LEN: usize = 256;
-
 /// All possible data types we can take as inputs or outputs to statistical models.
 ///
 /// Variants:
@@ -28,7 +23,7 @@ pub enum DataType {
     Enum,
     ColorHex,
     Image,
-    Text
+    Text { vocab_size: usize, max_len: usize }
 }
 
 impl DataType {
@@ -51,7 +46,7 @@ impl DataType {
             Self::Enum => DataStorage::Enum(str),
             Self::ColorHex => parse_hex_color(&str)?,
             Self::Image => parse_image(&str)?,
-            Self::Text => DataStorage::Text(str)
+            Self::Text { vocab_size: _, max_len: _ } => DataStorage::Text(str)
         })
     }
 
@@ -80,7 +75,7 @@ impl DataType {
             Self::Enum => enum_converter(sample_data),
             Self::ColorHex => color_converter(sample_data),
             Self::Image => image_converter(sample_data),
-            Self::Text => text_converter(sample_data, DEFAULT_VOCAB_SIZE, DEFAULT_MAX_LEN)
+            Self::Text { vocab_size, max_len } => text_converter(sample_data, *vocab_size, *max_len)
         }
     }
 }
@@ -184,7 +179,7 @@ impl DataConverter {
             (Self::Text { vocab, max_len }, DataStorage::Text(text)) => {
                 let ids: Vec<u32> = tokenize(text)
                     .iter()
-                    .map(|token| vocab.get(token).copied().unwrap_or(UNK_ID))
+                    .map(|token| vocab.get(token).copied().unwrap_or(1))
                     .collect();
 
                 // keep both ends when cutting, since a text's conclusion is often at its end
@@ -202,7 +197,7 @@ impl DataConverter {
                 // IDs then the mask, both padded out to the max length
                 let real = kept.len();
                 out.extend(kept.iter().map(|&id| id as f32));
-                out.extend(std::iter::repeat_n(PAD_ID as f32, max_len - real));
+                out.extend(std::iter::repeat_n(0 as f32, max_len - real));
                 out.extend(std::iter::repeat_n(1.0, real));
                 out.extend(std::iter::repeat_n(0.0, max_len - real));
             },
@@ -755,7 +750,7 @@ fn storage_matches(data_type: DataType, value: &DataStorage) -> bool {
             | (DataType::Enum, DataStorage::Enum(_))
             | (DataType::ColorHex, DataStorage::ColorHex { .. })
             | (DataType::Image, DataStorage::Image { .. })
-            | (DataType::Text, DataStorage::Text(_))
+            | (DataType::Text { .. }, DataStorage::Text(_))
     )
 }
 
@@ -905,7 +900,7 @@ pub fn text_converter(
     let vocab = ranked
         .into_iter()
         .take(vocab_size)
-        .zip(UNK_ID + 1 ..)
+        .zip(2 ..)
         .map(|((token, _), id)| (token, id))
         .collect();
 

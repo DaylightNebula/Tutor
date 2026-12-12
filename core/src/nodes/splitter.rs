@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use uuid::{Uuid, uuid};
 
 use crate::{
-    data::{DEFAULT_MAX_LEN, DataSheet, DataStorage, DataType}, graph::{GraphNodeType, GraphNodeTypeId}, nodes::{
+    data::{DataSheet, DataStorage, DataType}, graph::{GraphNodeType, GraphNodeTypeId}, nodes::{
         AvailableInput, AvailableOutput, InputSize, ModelNode, ModelNodeBuilder, ModelNodeDesign, Parameter, registry::NodeType
     }
 };
@@ -25,7 +25,7 @@ const DATA_TYPES: [(DataType, &str); 6] = [
     (DataType::Enum, "Enum"),
     (DataType::ColorHex, "ColorHex"),
     (DataType::Image, "Image"),
-    (DataType::Text, "Text")
+    (DataType::Text { vocab_size: 20_000, max_len: 512 }, "Text")
 ];
 
 /// Builds a [`SplitterNode`] cutting its input into one slice per output column.
@@ -63,7 +63,7 @@ impl ModelNodeBuilder for Splitter {
             let width = match data_type {
                 DataType::Decimal | DataType::Integer => 1,
                 DataType::ColorHex => 4,
-                DataType::Text => 2 * DEFAULT_MAX_LEN,
+                DataType::Text { max_len, .. } => 2 * max_len,
                 DataType::Enum | DataType::Image => fitted_width(sample_data, column, *data_type)?
             };
             widths.push(width);
@@ -136,7 +136,7 @@ impl ModelNodeDesign for SplitterNode {
             let width = match output_data_type(params, index)? {
                 DataType::Decimal | DataType::Integer => 1,
                 DataType::ColorHex => 4,
-                DataType::Text => 2 * DEFAULT_MAX_LEN,
+                DataType::Text { max_len, .. } => 2 * max_len,
                 DataType::Enum | DataType::Image => 0
             };
             outputs.insert(output_port(index), AvailableOutput::new(format!("Output {}", index + 1), width));
