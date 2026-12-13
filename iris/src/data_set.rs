@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use clap::ValueEnum;
 use tutor_core::{
     data::DataSheet,
@@ -6,6 +8,7 @@ use tutor_core::{
 
 pub mod breast_cancer;
 pub mod census;
+pub mod imdb;
 pub mod iris;
 pub mod wikipedia_colors;
 
@@ -23,7 +26,8 @@ pub enum DataSet {
     Iris,
     BreastCancer,
     Census,
-    WikipediaColors
+    WikipediaColors,
+    Imdb
 }
 
 impl DataSet {
@@ -37,7 +41,8 @@ impl DataSet {
             DataSet::Iris => iris::load_data().await,
             DataSet::BreastCancer => breast_cancer::load_data().await,
             DataSet::Census => census::load_data().await,
-            DataSet::WikipediaColors => wikipedia_colors::load_data().await
+            DataSet::WikipediaColors => wikipedia_colors::load_data().await,
+            DataSet::Imdb => imdb::load_data().await
         }
     }
 
@@ -50,7 +55,8 @@ impl DataSet {
             DataSet::Iris => iris::design_model(),
             DataSet::BreastCancer => breast_cancer::design_model(),
             DataSet::Census => census::design_model(),
-            DataSet::WikipediaColors => wikipedia_colors::design_model()
+            DataSet::WikipediaColors => wikipedia_colors::design_model(),
+            DataSet::Imdb => imdb::design_model()
         }
     }
 }
@@ -85,6 +91,7 @@ pub(crate) fn train_to_plateau(
     let mut since_best = 0;
     while since_best < patience {
         epochs += 1;
+        let start_time = Instant::now();
         let loss = model.train_epoch(data, learning_rate, batch_size)?;
         if loss < best_loss * (1.0 - min_improve) {
             best_loss = loss;
@@ -92,6 +99,10 @@ pub(crate) fn train_to_plateau(
         } else {
             since_best += 1;
         }
+        println!(
+            "Epoch {epochs}: loss {loss:.4}, best {best_loss:.4}, {since_best}/{patience} without improving, took {} ms",
+            start_time.elapsed().as_millis()
+        );
     }
     Ok((epochs, best_loss))
 }

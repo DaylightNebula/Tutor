@@ -6,6 +6,7 @@ edition = "2024"
 
 [dependencies]
 tutor-core = { path = "../core" }
+nebfs = { path = "../../nebfs/nebfs" }
 
 clap = { version = "4.6.8", features = ["derive"] }
 anyhow = "1.0.104"

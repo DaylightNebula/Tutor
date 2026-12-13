@@ -29,6 +29,12 @@ pub struct TextEmbedding {
     input: (Uuid, Uuid)
 }
 
+impl TextEmbedding {
+    pub fn pad() -> usize { PAD }
+    pub fn mask() -> Uuid { MASK }
+    pub fn output() -> Uuid { OUTPUT }
+}
+
 #[typetag::serde]
 impl ModelNodeBuilder for TextEmbedding {
     fn clone_box(&self) -> Box<dyn ModelNodeBuilder> { Box::new(self.clone()) }
@@ -39,7 +45,8 @@ impl ModelNodeBuilder for TextEmbedding {
         _sample_data: &DataSheet,
         input_layer_sizes: &HashMap<Uuid, usize>
     ) -> anyhow::Result<Box<dyn ModelNode>> {
-        let seq_len = *input_layer_sizes.get(&INPUT).context("Input size missing")?;
+        // the converter gives the IDs then a mask of the same length
+        let seq_len = *input_layer_sizes.get(&INPUT).context("Input size missing")? / 2;
 
         // small random vectors, with the padding row held at zero
         let scale = 1.0 / (self.width as f32).sqrt();
@@ -87,6 +94,7 @@ impl ModelNode for TextEmbeddingNode {
         inputs: &HashMap<Uuid, ArrayView2<f32>>
     ) -> anyhow::Result<HashMap<Uuid, Array2<f32>>> {
         let ids = inputs.get(&INPUT).context("Missing inputs")?;
+        let ids = ids.slice(s![.., .. self.seq_len]);
         let width = self.table.ncols();
 
         // use internal table to transform inputs into vectors output and mask output.
@@ -115,6 +123,7 @@ impl ModelNode for TextEmbeddingNode {
 
         // work table backwards, find training result, then return gradient for previous node.
         let ids: Vec<((usize, usize), usize)> = ids
+            .slice(s![.., .. self.seq_len])
             .indexed_iter()
             .map(|(index, value)| Ok((index, f32_to_token(*value))))
             .collect::<anyhow::Result<_>>()?;
@@ -130,7 +139,7 @@ impl ModelNode for TextEmbeddingNode {
             info.touched.push(id);
         }
 
-        Ok([(INPUT, Array2::zeros((gradients.nrows(), self.seq_len)))].into_iter().collect())
+        Ok([(INPUT, Array2::zeros((gradients.nrows(), 2 * self.seq_len)))].into_iter().collect())
     }
 
     fn training_step(

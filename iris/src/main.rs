@@ -2,6 +2,7 @@ use std::time::Instant;
 
 use anyhow::Context;
 use clap::{Parser, ValueEnum};
+use nebfs::{File, VirtualFile, WriteMode};
 use tutor_core::graph::model::ModelGraph;
 
 use crate::data_set::{DataSet, train_to_plateau};
@@ -63,7 +64,9 @@ async fn main() -> anyhow::Result<()> {
 
             // save the trained model, skipped when no path is given such as for test runs
             if let Some(model_path) = args.model {
-                std::fs::write(&model_path, serde_json::to_string(&model)?)
+                VirtualFile::from(model_path.as_str())
+                    .write_string(&serde_json::to_string(&model)?, WriteMode::CREATE_IF_NOT_EXISTS)
+                    .await
                     .with_context(|| format!("failed to write model to {model_path}"))?;
             }
         },
@@ -78,7 +81,9 @@ async fn main() -> anyhow::Result<()> {
                     format!("../editor/designs/{}.tutordesign", name.get_name())
                 }
             };
-            std::fs::write(&path, args.data_set.design_file()?)
+            VirtualFile::from(path.as_str())
+                .write_string(&args.data_set.design_file()?, WriteMode::CREATE_IF_NOT_EXISTS)
+                .await
                 .with_context(|| format!("failed to write the design to {path}"))?;
             println!("Wrote {path}");
         },
@@ -86,7 +91,9 @@ async fn main() -> anyhow::Result<()> {
             let model_path = args
                 .model
                 .context("--model is required to execute a saved model")?;
-            let saved_model = std::fs::read_to_string(&model_path)
+            let saved_model = VirtualFile::from(model_path.as_str())
+                .read_string(None)
+                .await
                 .with_context(|| format!("failed to read model from {model_path}"))?;
             let model: ModelGraph = serde_json::from_str(&saved_model)
                 .with_context(|| format!("failed to load the graph model in {model_path}"))?;

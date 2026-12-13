@@ -267,6 +267,8 @@ fn format_value(value: &DataStorage) -> String {
         DataStorage::Decimal(v) => v.to_string(),
         DataStorage::Integer(v) => v.to_string(),
         DataStorage::Enum(v) => v.clone(),
+        DataStorage::Text(v) => v.clone(),
+        DataStorage::Image { pixels: _, width: _, height: _ } => "#todo".to_string(),
         DataStorage::ColorHex { r, g, b, a } => {
             let [r, g, b, a] = to_color32(*r, *g, *b, *a).to_srgba_unmultiplied();
             if a == 255 {

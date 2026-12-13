@@ -1,8 +1,7 @@
-use std::path::Path;
-
 use getset::Getters;
+use nebfs::File;
 use sha2::{Digest, Sha256};
-use tokio::{fs::File, io::{AsyncReadExt, BufReader}};
+use tokio::io::{AsyncReadExt, BufReader};
 
 /// How well a model predicts one output column: the fraction of rows predicted correctly for an
 /// enum column, or the mean absolute error in the column's units for a decimal or integer column.
@@ -53,10 +52,9 @@ impl std::fmt::Display for Evaluation {
     }
 }
 
-/// Take the sha256 file hash of a file at a given path
-pub async fn sha256_local_file<P: AsRef<Path>>(path: P) -> anyhow::Result<String> {
-    let file = File::open(path).await?;
-    let mut reader = BufReader::new(file);
+/// Take the sha256 file hash of a file, streaming it through any nebfs `File` backend.
+pub async fn sha256_file(file: &impl File) -> anyhow::Result<String> {
+    let mut reader = BufReader::new(file.read_stream().await?);
     let mut hasher = Sha256::new();
 
     // stream the file in chunks into the hasher

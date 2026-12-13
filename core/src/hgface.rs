@@ -1,12 +1,13 @@
-use std::{collections::LinkedList, path::PathBuf};
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use derive_more::Constructor;
 use futures::StreamExt;
 use getset::Getters;
 use hf_hub::{HFClient, repository::RepoTreeEntry::self};
+use nebfs::{CachedFile, File, LocalFileBackend};
 
-use crate::{data::{DataSheet, Schema}, utils::sha256_local_file};
+use crate::data::{DataSheet, Schema};
 
 /// Represents a hugging face dataset, what files are in the data set, and how the
 /// validation set should be determined from the data set.  A schema may be provided
@@ -33,60 +34,49 @@ pub enum HGValidationRules {
     Interval { interval: usize }
 }
 
-/// Pulls the data set described via a `HGDataSet` instance from hugging face with
-/// caching, then loads it and splits it as into its training and validation sets
-/// based on its `validation_rules`.
+/// Loads the files of a `HGDataSet`, which are pulled into their cache on first read, then
+/// splits them into training and validation sets based on its `validation_rules`.
 ///
-/// CSV files are required to use the `schema` provided by `HGDataSet`, if one is
-/// not provided, an error will occur.
+/// Every file type currently requires the `schema` provided by `HGDataSet`.
 ///
 /// # Supported File Types
 /// * CSV
+/// * JSONL
+/// * Parquet
 pub async fn load_data_set(data_set: HGDataSet) -> anyhow::Result<(DataSheet, DataSheet)> {
     let HGDataSet { owner, name, schema, files, validation_rules } = data_set;
-    // let schema = schema.context("Schema is temporarily required until SQLite and other file format support is added.")?;
 
-    // load all files
+    // make sure every training and validation file has a supported extension
     let mut all_files = files.clone();
-    match &validation_rules {
-        HGValidationRules::Files { files: valid_files } => all_files.extend(valid_files.clone()),
-        _ => {}
+    if let HGValidationRules::Files { files: valid_files } = &validation_rules {
+        all_files.extend(valid_files.clone());
     }
-    if all_files.iter().any(|path| {
-        let ext = path.extension();
-        if let Some(ext) = ext { !valid_data_set_file_ext(ext.to_string_lossy()) }
-        else { true }
-    }) {
-        anyhow::bail!("Invalid files in HGDataSet");
+    for path in all_files.iter() {
+        let ext = path
+            .extension()
+            .with_context(|| format!("Missing extension on {path:?}"))?;
+        if !valid_data_set_file_ext(ext.to_string_lossy()) {
+            anyhow::bail!("Invalid file in HGDataSet: {path:?}");
+        }
     }
-
-    // make sure every file of the data set is in the local cache
-    pull_files(owner.clone(), name.clone())
-        .await
-        .with_context(|| format!("failed to pull data set"))?;
-
-    // get root path to cache
-    let cache_root_path: PathBuf = format!(
-        "./hf_cache/datasets/{}/{}/",
-        owner.clone(),
-        name.clone()
-    ).into();
 
     // setup training and validation data sheets
     let mut training = Option::<DataSheet>::None;
     let mut validation = Option::<DataSheet>::None;
 
-    // load all training paths
-    for in_cache_path in files.iter() {
-        load_data_sheet(&mut training, schema.as_ref(), &cache_root_path, in_cache_path).await?;
+    // load all training files, each is pulled into the cache on first read
+    for path in files.iter() {
+        let file = resolve_file(&owner, &name, path);
+        load_data_sheet(&mut training, schema.as_ref(), &file).await?;
     }
 
     // handle validation rules
     match &validation_rules {
-        // load all cache paths in the given list of validation files to the validation data sheet
+        // load all files in the given list of validation files to the validation data sheet
         HGValidationRules::Files { files: valid_files } => {
-            for in_cache_path in valid_files.iter() {
-                load_data_sheet(&mut validation, schema.as_ref(), &cache_root_path, in_cache_path).await?;
+            for path in valid_files.iter() {
+                let file = resolve_file(&owner, &name, path);
+                load_data_sheet(&mut validation, schema.as_ref(), &file).await?;
             }
         },
 
@@ -110,26 +100,20 @@ pub async fn load_data_set(data_set: HGDataSet) -> anyhow::Result<(DataSheet, Da
 }
 
 /// Load a data sheet from a cache path
-pub async fn load_data_sheet(root_sheet: &mut Option<DataSheet>, schema: Option<&Schema>, cache_root_path: &PathBuf, in_cache_path: &PathBuf) -> anyhow::Result<()> {
-    let mut path = cache_root_path.clone();
-    path.push(in_cache_path);
-
-    let ext: &str = &path.extension()
-        .context("Missing extension")?
-        .to_string_lossy();
-
-    let sheet = match ext {
+pub async fn load_data_sheet(root_sheet: &mut Option<DataSheet>, schema: Option<&Schema>, file: &CachedFile) -> anyhow::Result<()> {
+    let ext = file_extension(file)?;
+    let sheet = match ext.as_str() {
         "csv" => DataSheet::from_csv(
             schema.context("CSV requires schema be provided")?.clone(),
-            &tokio::fs::read_to_string(path).await?
+            &file.read_string(None).await?
         )?,
         "jsonl" => DataSheet::from_jsonl(
             schema.context("JSONL requires schema be provided")?.clone(),
-            &tokio::fs::read_to_string(path).await?
+            &file.read_string(None).await?
         )?,
         "parquet" => DataSheet::from_parquet(
             schema.context("Parquet temporarily requires schema be provided")?.clone(),
-            &path
+            file.read(None).await?
         )?,
         _ => anyhow::bail!("Unsupport file type: {ext:?}")
     };
@@ -143,6 +127,32 @@ pub async fn load_data_sheet(root_sheet: &mut Option<DataSheet>, schema: Option<
     Ok(())
 }
 
+/// Gets the lowercase extension of a cached file from the last element of its parent path.
+fn file_extension(file: &CachedFile) -> anyhow::Result<String> {
+    let ext = LocalFileBackend::new()?
+        .resolve_path(file.parent_file())
+        .extension()
+        .with_context(|| format!("Missing extension on {:?}", file.parent_file()))?
+        .to_string_lossy()
+        .to_lowercase();
+    Ok(ext)
+}
+
+/// Builds the `CachedFile` for a file in a hugging face dataset, given the file's path inside the
+/// dataset repo.  The file is read from hugging face over `https` and cached under `./hf_cache`.
+pub fn resolve_file(owner: &str, name: &str, path: impl AsRef<Path>) -> CachedFile {
+    // join the path with forward slashes so windows paths still form a valid url
+    let path = path
+        .as_ref()
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/");
+
+    let url = format!("https://huggingface.co/datasets/{owner}/{name}/resolve/main/{path}");
+    CachedFile::new("local://./hf_cache".into(), url.as_str().into())
+}
+
 pub fn valid_data_set_file_ext(ext: impl Into<String>) -> bool {
     let ext: &str = &ext.into().to_lowercase();
     match ext {
@@ -153,83 +163,56 @@ pub fn valid_data_set_file_ext(ext: impl Into<String>) -> bool {
     }
 }
 
-/// Download all files for a dataset given its hugging face owner account name and the dataset name
 pub async fn pull_files(
     owner: impl Into<String>,
     name: impl Into<String>
-) -> anyhow::Result<Vec<PathBuf>> {
-    // pull dataset owner and name, then establish the root file for the dataset
+) -> anyhow::Result<Vec<CachedFile>> {
     let owner = owner.into();
     let name = name.into();
-    let cache_root_path: PathBuf = format!(
-        "./hf_cache/datasets/{}/{}/",
-        owner.clone(),
-        name.clone()
-    ).into();
 
     // create a new client, pull a dataset reference
     let client = HFClient::new()?;
-    let dataset = client.dataset(owner, name);
+    let dataset = client.dataset(&owner, &name);
 
     // pull a list of files in the data set and pin it
-    let file_list_stream = dataset.list_tree()
+    let file_list_stream = dataset
+        .list_tree()
         .recursive(true)
         .send()?;
     futures::pin_mut!(file_list_stream);
 
-    // loop through all entries in the file list, mark files for redownload if hash mismatch or missing
-    let mut to_download = LinkedList::<(String, PathBuf)>::new();
+    // wrap every file in the data set in a cached file pointing at its hugging face url
+    let mut files = Vec::new();
     while let Some(entry) = file_list_stream.next().await {
-        match entry? {
-            RepoTreeEntry::File { path, size, lfs, .. } => {
-                let mut cache_path = cache_root_path.clone();
-                cache_path.push(&path);
-                let mut download = !std::fs::exists(cache_path.clone())?;
-
-                if !download {
-                    let metadata = std::fs::metadata(cache_path.clone())?;
-                    let fs_size = metadata.len();
-
-                    if fs_size != size {
-                        println!("File size mismatch for {path}...");
-                        download = true;
-                    }
-
-                    if !download && let Some(lfs) = lfs {
-                        if let Some(hash) = lfs.sha256 {
-                            println!("Verifying hash of {}...", path);
-
-                            let fs_hash = sha256_local_file(cache_path.clone()).await?;
-                            if hash != fs_hash {
-                                println!("HASH MISMATCH {} {}", hash, fs_hash);
-                                download = true;
-                            }
-                        }
-                    }
-                }
-
-                if download {
-                    to_download.push_back((path, cache_path));
-                }
-            },
-            RepoTreeEntry::Directory { .. } => {}
+        if let RepoTreeEntry::File { path, .. } = entry? {
+            files.push(resolve_file(&owner, &name, path));
         }
     }
 
-    let mut final_paths = Vec::with_capacity(to_download.len());
-    for (hg_path, cache_path) in to_download.into_iter() {
-        println!("Downloading {}...", hg_path);
+    Ok(files)
+}
 
-        // download into the cache root, the hub keeps the file's path inside the repo
-        let _download = dataset.download_file()
-            .filename(&hg_path)
-            .local_dir(&cache_root_path)
-            .send()
-            .await?;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-        final_paths.push(cache_path.clone());
-        println!("Downloaded file to {:?}", cache_path);
+    #[test]
+    fn resolve_file_builds_url_and_cache_path() -> anyhow::Result<()> {
+        let file = resolve_file("stanfordnlp", "imdb", PathBuf::from("plain_text").join("train.parquet"));
+        let backend = LocalFileBackend::new()?;
+
+        // the parent file points at the hugging face url, split into path elements
+        assert_eq!(file.parent_file().backend(), "https");
+        let parent = backend.resolve_path(file.parent_file());
+        assert!(parent.ends_with("huggingface.co/datasets/stanfordnlp/imdb/resolve/main/plain_text/train.parquet"));
+
+        // the cached copy lives under ./hf_cache on the local backend
+        let cached = file.resolve_cached();
+        assert_eq!(cached.backend(), "local");
+        let cached_path = backend.resolve_path(&cached);
+        assert!(cached_path.starts_with(std::env::current_dir()?.join("hf_cache")));
+        assert!(cached_path.ends_with("plain_text/train.parquet"));
+        assert_eq!(file_extension(&file)?, "parquet");
+        Ok(())
     }
-
-    Ok(final_paths)
 }

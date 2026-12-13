@@ -543,17 +543,18 @@ impl DataSheet {
         Ok(sheet)
     }
 
-    /// Reads a parquet file into a sheet using the given schema.  Each schema column is read from
-    /// the parquet column with the same name, and other columns are ignored.
-    pub fn from_parquet(schema: Schema, path: impl AsRef<std::path::Path>) -> anyhow::Result<Self> {
+    /// Reads the bytes of a parquet file into a sheet using the given schema.  Each schema column
+    /// is read from the parquet column with the same name, and other columns are ignored.
+    pub fn from_parquet(schema: Schema, bytes: Vec<u8>) -> anyhow::Result<Self> {
         let mut sheet = Self::from_schema(schema);
         let types = sheet.column_types();
-        let path = path.as_ref();
-        let reader = parquet::file::serialized_reader::SerializedFileReader::try_from(path)
-            .with_context(|| format!("failed to open parquet file {}", path.display()))?;
+        let reader = parquet::file::serialized_reader::SerializedFileReader::new(bytes::Bytes::from(bytes))
+            .context("failed to open parquet file")?;
 
         // convert each record into a row in column index order
-        for (row_idx, record) in reader.into_iter().enumerate() {
+        let records = parquet::file::reader::FileReader::get_row_iter(&reader, None)
+            .context("failed to read parquet rows")?;
+        for (row_idx, record) in records.enumerate() {
             let record = record.with_context(|| format!("failed to read parquet row {}", row_idx + 1))?;
             let row = types
                 .iter()
@@ -1087,8 +1088,9 @@ mod tests {
         group.close()?;
         writer.close()?;
 
-        let sheet = DataSheet::from_parquet(schema(false), &path);
+        let bytes = std::fs::read(&path);
         std::fs::remove_file(&path)?;
+        let sheet = DataSheet::from_parquet(schema(false), bytes?);
         let sheet = sheet?;
         assert_eq!(x_values(&sheet)?, vec![DataStorage::Decimal(1.5), DataStorage::Decimal(2.0)]);
         let label = sheet.column_idx("label")?;
