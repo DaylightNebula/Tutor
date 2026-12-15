@@ -50,8 +50,14 @@ pub struct MeanPoolNode {
 }
 
 impl MeanPoolNode {
-    /// Each position's share of its row's mean: `1 / count` for real tokens, 0 for padding
-    fn mask_weights(&self, mask: &ArrayView2<f32>) -> anyhow::Result<Array2<f32>> {
+    /// Each position's share of its row's mean: `1 / count` for real tokens, 0 for padding.
+    /// Fails if `mask` is not `rows` × `seq_len`.
+    fn mask_weights(&self, mask: &ArrayView2<f32>, rows: usize) -> anyhow::Result<Array2<f32>> {
+        anyhow::ensure!(
+            mask.dim() == (rows, self.seq_len),
+            "mask is {:?}, expected {:?}", mask.dim(), (rows, self.seq_len)
+        );
+
         // an all-padding row divides by 1 instead of 0, giving a zero vector
         let counts = mask
             .sum_axis(Axis(1))
@@ -78,12 +84,21 @@ impl ModelNode for MeanPoolNode {
         let values = inputs.get(&INPUT).context("Missing inputs")?;
         let mask = inputs.get(&MASK).context("Missing mask")?;
 
-        // view as rows × positions × width, weight each position, then sum over positions
-        let values = values.to_shape((values.nrows(), self.seq_len, self.width))?;
-        let weights = self
-            .mask_weights(mask)?
-            .insert_axis(Axis(2));
-        let pooled = (&values * &weights).sum_axis(Axis(1));
+        // add each real position's vector times its share straight into the row's mean, skipping
+        // padding so no rows × positions × width array is built
+        let weights = self.mask_weights(mask, values.nrows())?;
+        let mut pooled = Array2::zeros((values.nrows(), self.width));
+        for ((row, weights), mut mean) in values
+            .outer_iter()
+            .zip(weights.outer_iter())
+            .zip(pooled.outer_iter_mut())
+        {
+            let positions = row.to_shape((self.seq_len, self.width))?;
+            for (position, &weight) in weights.iter().enumerate() {
+                if weight == 0.0 { continue }
+                mean.scaled_add(weight, &positions.row(position));
+            }
+        }
 
         Ok([(OUTPUT, pooled)].into_iter().collect())
     }
@@ -99,11 +114,21 @@ impl ModelNode for MeanPoolNode {
         let rows = gradient.nrows();
 
         // each real position gets the pooled gradient times its share, and padding gets 0
-        let weights = self
-            .mask_weights(mask)?
-            .insert_axis(Axis(2));
-        let values_gradient = (&weights * &gradient.view().insert_axis(Axis(1)))
-            .into_shape_with_order((rows, self.seq_len * self.width))?;
+        let weights = self.mask_weights(mask, rows)?;
+        let mut values_gradient = Array2::zeros((rows, self.seq_len * self.width));
+        for ((weights, gradient), row) in weights
+            .outer_iter()
+            .zip(gradient.outer_iter())
+            .zip(values_gradient.outer_iter_mut())
+        {
+            let mut positions = row.into_shape_with_order((self.seq_len, self.width))?;
+            for (position, &weight) in weights.iter().enumerate() {
+                if weight == 0.0 { continue }
+                positions
+                    .row_mut(position)
+                    .scaled_add(weight, &gradient);
+            }
+        }
 
         // the mask isn't learned, but its link still needs a gradient (see below)
         Ok([
@@ -113,4 +138,74 @@ impl ModelNode for MeanPoolNode {
     }
 
     fn clone_box(&self) -> Box<dyn ModelNode> { Box::new(self.clone()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use ndarray::array;
+
+    use super::*;
+
+    /// A node pooling 3 positions of 2 values each.
+    fn node() -> MeanPoolNode {
+        MeanPoolNode { seq_len: 3, width: 2 }
+    }
+
+    /// Two rows: one with its last position padded, one all padding.
+    fn rows() -> (Array2<f32>, Array2<f32>) {
+        let values = array![
+            [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+            [7.0, 8.0, 9.0, 1.0, 2.0, 3.0]
+        ];
+        let mask = array![
+            [1.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0]
+        ];
+        (values, mask)
+    }
+
+    #[test]
+    fn forward_averages_real_positions() -> anyhow::Result<()> {
+        let (values, mask) = rows();
+        let inputs = [(INPUT, values.view()), (MASK, mask.view())]
+            .into_iter()
+            .collect();
+        let outputs = node().forward(&inputs)?;
+
+        // the first row averages its two real positions, the all-padding row gives zeros
+        let pooled = outputs
+            .get(&OUTPUT)
+            .context("no pooled output")?;
+        assert_eq!(pooled, &array![[2.0, 3.0], [0.0, 0.0]]);
+        Ok(())
+    }
+
+    #[test]
+    fn backward_shares_gradient_over_real_positions() -> anyhow::Result<()> {
+        let (values, mask) = rows();
+        let inputs = [(INPUT, values.view()), (MASK, mask.view())]
+            .into_iter()
+            .collect();
+        let gradient = array![[4.0, 8.0], [1.0, 1.0]];
+        let output_gradient = [(OUTPUT, gradient.view())]
+            .into_iter()
+            .collect();
+        let gradients = node().backward(&inputs, &HashMap::default(), &output_gradient)?;
+
+        // each real position gets half the gradient, padding gets none
+        let values_gradient = gradients
+            .get(&INPUT)
+            .context("no values gradient")?;
+        assert_eq!(values_gradient, &array![
+            [2.0, 4.0, 2.0, 4.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        ]);
+
+        // the mask is not learned, so its gradient is zero
+        let mask_gradient = gradients
+            .get(&MASK)
+            .context("no mask gradient")?;
+        assert_eq!(mask_gradient, &Array2::<f32>::zeros((2, 3)));
+        Ok(())
+    }
 }
